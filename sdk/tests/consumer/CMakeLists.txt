@@ -1,0 +1,26 @@
+# Standalone downstream test. Resolve only the installed package. No in-tree includes.
+cmake_minimum_required(VERSION 3.16)
+project(cfx_consumer LANGUAGES C CXX)
+find_package(cfx_nav CONFIG REQUIRED)
+find_package(Threads REQUIRED)
+enable_testing()
+add_executable(consumer_c consumer.c)
+add_executable(consumer_cpp consumer.cpp)
+target_link_libraries(consumer_cpp PRIVATE Threads::Threads)
+target_compile_features(consumer_cpp PRIVATE cxx_std_17)
+target_compile_features(consumer_c PRIVATE c_std_99)
+set_target_properties(consumer_c PROPERTIES LINKER_LANGUAGE CXX)
+foreach(client IN ITEMS consumer_c consumer_cpp)
+    target_link_libraries(${client} PRIVATE cfx::nav)
+    if(MINGW)
+        # Allow the installed-package smoke tests to run without MinGW on PATH.
+        target_link_options(${client} PRIVATE -static)
+    endif()
+    get_target_property(library_type cfx::nav TYPE)
+    if(WIN32 AND library_type STREQUAL "SHARED_LIBRARY")
+        add_custom_command(TARGET ${client} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:cfx::nav>"
+                "$<TARGET_FILE_DIR:${client}>")
+    endif()
+    add_test(NAME ${client} COMMAND ${client})
+endforeach()

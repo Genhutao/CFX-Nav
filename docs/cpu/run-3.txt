@@ -1,0 +1,123 @@
+--- sdk ---
+x128: each observation measures 128 calls and reports microseconds per call.
+Grid 256x144, route build 2.25 ms (one call)
+  query only, first load 31.30 us, 36864 tile bytes
+  query only, gate toggle x128    n= 256  p50=     0.007 p95=     0.008 p99=     0.008 us
+  next batch 1,000                n= 800  p50=     1.000 p95=     1.100 p99=     1.200 us
+  direction vectors 1,000         n= 800  p50=     0.700 p95=     0.800 p99=     0.900 us
+  next batch 100,000              n= 256  p50=    97.200 p95=   117.800 p99=   156.500 us
+  direction vectors 100,000       n= 256  p50=    62.700 p95=   183.800 p99=  3710.400 us
+  full path                       n= 256  p50=     0.300 p95=     0.900 p99=     2.100 us
+  A* local offset 9 x 12 x128     n= 256  p50=     0.051 p95=     0.056 p99=     0.252 us
+  A* through gates 74 x 42        n= 256  p50=   139.800 p95=   530.300 p99=   931.800 us
+  query only, open 12 x 96 x128   n= 256  p50=     0.113 p95=     0.605 p99=     1.198 us
+  A* slice, 128 units             n=1379  p50=    18.700 p95=    24.000 p99=    93.700 us
+  A* all slices 148 x 96          n=  64  p50=   425.000 p95=  1166.400 p99= 11359.600 us
+  peripheral obstacle toggle x128 n= 256  p50=     0.141 p95=     0.173 p99=     0.443 us
+  near-goal obstacle toggle       n=  12  p50=  4861.500 p95= 20261.100 p99= 20261.100 us
+  staged change: reserve 0.20 ms, begin 0.90 us, total solve 2.49 ms
+  one slice, 2,048 units          n=  22  p50=    77.000 p95=   227.800 p99=   474.400 us
+Volume side=8, regions=578, mass=50000, samples=8192, cold build 3.65 ms, inject 0.01 ms
+  volume tick                     n= 512  p50=     1.600 p95=     1.800 p99=     2.700 us
+  position extraction             n= 512  p50=     9.700 p95=    11.100 p99=    14.400 us
+  tick + extraction               n= 512  p50=    11.400 p95=    13.000 p99=    16.000 us
+  uniform spawn, cached cutoff    n= 256  p50=     0.400 p95=     0.500 p99=     0.500 us
+  uniform spawn, moving cutoff    n= 256  p50=     2.800 p95=     3.200 p99=     3.600 us
+Grid 2560x1440, route build 583.71 ms (one call)
+  query only, first load 5596.80 us, 3686400 tile bytes
+  query only, gate toggle x128    n= 256  p50=     0.007 p95=     0.008 p99=     0.088 us
+  next batch 1,000                n= 800  p50=     2.000 p95=     6.800 p99=    10.900 us
+  direction vectors 1,000         n= 800  p50=     1.700 p95=     2.500 p99=     6.800 us
+  next batch 100,000              n= 256  p50=   163.900 p95=   673.100 p99=  2869.200 us
+  direction vectors 100,000       n= 256  p50=   160.400 p95=   442.800 p99=  3073.100 us
+  full path                       n= 256  p50=    15.800 p95=    45.700 p99=   186.200 us
+  A* local offset 9 x 12 x128     n= 256  p50=     0.047 p95=     0.059 p99=     0.096 us
+  A* through gates 74 x 42        n= 256  p50=   120.400 p95=   479.200 p99=  1161.300 us
+  query only, open 12 x 96 x128   n= 256  p50=     0.145 p95=     0.155 p99=     0.363 us
+  A* slice, 128 units             n=1624  p50=    20.500 p95=    55.300 p99=   241.700 us
+  A* all slices 148 x 96          n=  64  p50=   542.900 p95=  2156.800 p99=  6382.300 us
+  peripheral obstacle toggle x128 n= 256  p50=     0.159 p95=     0.720 p99=     2.573 us
+  near-goal obstacle toggle       n=  12  p50=434462.700 p95=1687385.900 p99=1687385.900 us
+  staged change: reserve 21.69 ms, begin 1.80 us, total solve 442.54 ms
+  one slice, 2,048 units          n=1994  p50=   171.700 p95=   558.000 p99=   938.300 us
+Volume side=32, regions=4802, mass=1000000, samples=130000, cold build 590.77 ms, inject 0.01 ms
+  volume tick                     n= 512  p50=    12.100 p95=    22.100 p99=   231.000 us
+  position extraction             n= 512  p50=    92.900 p95=   374.600 p99=   982.000 us
+  tick + extraction               n= 512  p50=   106.000 p95=   436.000 p99=  1233.300 us
+  uniform spawn, cached cutoff    n= 256  p50=     3.100 p95=     3.600 p99=    16.800 us
+  uniform spawn, moving cutoff    n= 256  p50=    85.800 p95=   288.600 p99=   523.600 us
+--- jobs ---
+Grid 2560x1440, goal 1845700, 2149907 reachable non-goal cells, 1,000,000 random IDs
+  code bytes  workers=1 n=128  P50/P95/P99 2588.0/4806.3/5732.6 us
+  next cells  workers=1 n=128  P50/P95/P99 2500.9/3674.5/4766.5 us
+  directions  workers=1 n=128  P50/P95/P99 3084.4/4444.7/5338.3 us
+  code bytes  workers=6 n=128  P50/P95/P99 330.0/460.3/1399.6 us
+  next cells  workers=6 n=128  P50/P95/P99 467.1/1254.9/3140.7 us
+  directions  workers=6 n=128  P50/P95/P99 491.5/1952.0/3162.0 us
+PASS one million independent outputs match the exact route map
+  cached 1 percent  workers=1 n=128  P50/P95/P99 240.0/516.6/889.6 us
+  cached 5 percent  workers=1 n=128  P50/P95/P99 1388.7/2911.7/3559.0 us
+  codes 1 percent  workers=1 n=128  P50/P95/P99 98.2/452.5/1232.5 us
+  codes 5 percent  workers=1 n=128  P50/P95/P99 435.5/1854.5/2853.2 us
+PASS every cached heading matches full directions after each sparse move
+--- actors ---
+CPU actor audit, comparing one thread with up to 6 threads
+map,arrived,lost,mid_entry,state_hash,p50_us,p95_us,p99_us,actors,ticks
+rooms2k,43,0,4401,13336077289956885319,802.60,3421.60,5129.00,2000,300
+maze2k,41,0,2135,15982626830860202300,446.50,1580.80,3533.40,2000,300
+open2k,58,0,3029,8537989201684429806,581.70,1476.90,2320.50,2000,300
+extreme2k,11,0,3912,11023780896517271789,1000.50,2305.80,2820.80,2000,300
+oppose2k,0,0,2173,8674080132101670205,532.00,1400.60,2181.70,2000,300
+cross2k,0,0,2137,13108713690537268163,594.30,2178.60,3206.40,2000,300
+rooms2k,0,0,9693,5941657123308100565,2991.80,5843.60,8953.40,4400,120
+cross2k,0,0,8958,4228196872089393221,2190.90,4452.00,5825.80,4400,120
+PASS: actor trajectories match at every tick.
+--- solvers ---
+mega30x fine, build 88.01 ms
+  tick                n=128 P50/P95/P99 620.1/2426.8/3139.3 us
+  preview             n=128 P50/P95/P99 1024.2/3549.4/6385.2 us
+  tick + preview      n=128 P50/P95/P99 1941.2/5690.0/8463.0 us
+mega30x volume, side=12 regions=1728, build 33.77 ms
+  tick                n=512 P50/P95/P99 4.3/8.3/27.0 us
+  preview             n=512 P50/P95/P99 38.9/94.7/276.0 us
+  tick + preview      n=512 P50/P95/P99 44.3/115.8/281.8 us
+  22 checkpoints to 10000 ticks, final arrivals fine 64.6574% volume 63.6970%
+  Max gaps: arrival 1.5880 pp, one of 16 tiles 3.3558 pp, TV including goal 6.1729%, mean cost 13.10
+  Dense late-state timing
+  tick                n=256 P50/P95/P99 4.0/7.9/14.1 us
+  preview             n=256 P50/P95/P99 28.5/46.7/785.1 us
+  tick + preview      n=256 P50/P95/P99 32.6/55.8/934.6 us
+PASS mega30x map, goals, exact route costs, initial density, conservation and samples
+ultra600x fine, build 1026.03 ms
+  tick                n=128 P50/P95/P99 5054.7/8665.8/15398.9 us
+  preview             n=128 P50/P95/P99 3013.6/6518.1/16139.3 us
+  tick + preview      n=128 P50/P95/P99 8245.9/13876.5/24916.0 us
+ultra600x volume, side=32 regions=6433, build 752.92 ms
+  tick                n=512 P50/P95/P99 21.3/57.0/225.5 us
+  preview             n=512 P50/P95/P99 150.4/338.8/816.0 us
+  tick + preview      n=512 P50/P95/P99 173.3/398.2/942.3 us
+  102 checkpoints to 50000 ticks, final arrivals fine 20.1227% volume 21.9048%
+  Max gaps: arrival 1.7820 pp, one of 16 tiles 7.3778 pp, TV including goal 18.3989%, mean cost 63.95
+  Dense late-state timing
+  tick                n=256 P50/P95/P99 22.2/47.5/111.9 us
+  preview             n=256 P50/P95/P99 228.9/439.3/607.6 us
+  tick + preview      n=256 P50/P95/P99 254.1/459.5/699.8 us
+PASS ultra600x map, goals, exact route costs, initial density, conservation and samples
+--- regions1 ---
+BENCH server volume tick P50/P95/P99 35.5/197.3/548.1 us
+BENCH server volume sample P50/P95/P99 65.6/254.1/792.4 us
+BENCH server volume encode + metadata P50/P95/P99 39.1/110.9/236.1 us
+BENCH server volume tick + packet P50/P95/P99 157.6/500.2/1012.0 us
+BENCH ultra600x loopback SSE: 177 frames in 3.003s, 58.94 frames/s, 58.94 steps/s, 4.82 MB/s, receive interval P50 15.68 ms, P95 30.80 ms
+--- fine ---
+BENCH server fine tick P50/P95/P99 7512.4/14346.9/17115.9 us
+BENCH server fine sample P50/P95/P99 4094.6/9822.6/12401.2 us
+BENCH server fine encode + metadata P50/P95/P99 258.3/923.8/1653.8 us
+BENCH server fine tick + packet P50/P95/P99 12457.0/20900.5/27377.4 us
+BENCH ultra600x loopback SSE: 139 frames in 3.000s, 46.33 frames/s, 46.33 steps/s, 72.29 MB/s, receive interval P50 18.59 ms, P95 42.12 ms
+--- volume ---
+BENCH server volume tick P50/P95/P99 32.2/139.5/659.0 us
+BENCH server volume sample P50/P95/P99 357.8/1100.9/2194.2 us
+BENCH server volume encode + metadata P50/P95/P99 237.9/700.3/3218.3 us
+BENCH server volume tick + packet P50/P95/P99 688.6/1662.7/4726.5 us
+BENCH ultra600x loopback SSE: 177 frames in 3.033s, 58.36 frames/s, 58.36 steps/s, 91.06 MB/s, receive interval P50 15.91 ms, P95 30.71 ms

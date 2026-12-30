@@ -1,0 +1,230 @@
+--- MinGW-w64 and bindings ---
+100% tests passed, 0 tests failed out of 5
+100% tests passed, 0 tests failed out of 6
+60 ticks, 512 samples, first actor at 60
+Reached goals [63, 63, 2047]
+Individual path [0, 65, 130, 195, 260, 325, 390, 455, 520, 585, 650] cost 140
+PASS WebAssembly { calls: 23, cells: 64, samples: 512, ticks: 60 }
+
+--- MSVC, installed CMake packages, cache and Rust ---
+100% tests passed, 0 tests failed out of 5
+100% tests passed, 0 tests failed out of 2
+100% tests passed, 0 tests failed out of 6
+100% tests passed, 0 tests failed out of 2
+PASS Rust batch, shared map views and four independent queries
+PASS every cached heading matches full directions after each sparse move
+
+--- Public C ABI and cache ---
+PASS cached headings, slot reuse, staged map swap and full refresh
+PASS WebAssembly 34 C exports
+PASS shared 34 C exports, no extra MinGW runtimes
+PASS msvc-release/install/bin 34 C exports, no extra MinGW runtimes
+PASS installed public headers match both installations, static object paths removed
+
+--- MSVC AddressSanitizer ---
+PASS 64 independent long, weighted, short and blocked queries on 239x127 maps
+PASS 7680 route maps and repair batches (costs, parents, directions, paths, independent A*)
+PASS mass precision, conservation, blocked gates, trapped edits, retarget, weighted diagonal, sample bounds
+PASS scattered and sorted batches, 1/3/4 workers, in-place IDs and short tails
+
+--- Allocation failures and concurrency ---
+PASS 67 simulated allocation failures before a successful edit
+PASS no new allocations in hot calls and identical output on four independent threads
+
+--- Original engine aggregate counters and hash, seed 777 (map,arrived,lost,mid_entry,state_hash) ---
+rooms2k,43,0,4401,13336077289956885319
+maze2k,41,0,2135,15982626830860202300
+open2k,58,0,3029,8537989201684429806
+extreme2k,11,0,3912,11023780896517271789
+oppose2k,0,0,2173,8674080132101670205
+cross2k,0,0,2137,13108713690537268163
+
+--- Go and encoder ---
+ok  	cfxnative	2.401s
+PASS scenario, corridor clock, pending edits, clear and actor ID reuse
+PASS rooms2k 10000 actors, same world, requested 6/2/6, observed 6/2/6, mode changes
+PASS cross2k 10000 actors, same world, requested 6/2/6, observed 6/2/6, mode changes
+PASS four independent actor worlds, sizes, cleanup and serial equivalence
+PASS SSE Base64 4100 lengths, unaligned offsets and padding
+
+--- Limited OpenMP worker test ---
+PASS scenario, corridor clock, pending edits, clear and actor ID reuse
+PASS rooms2k 10000 actors, same world, requested 6/2/6, observed 1/1/1 (runtime limited), mode changes
+PASS cross2k 10000 actors, same world, requested 6/2/6, observed 1/1/1 (runtime limited), mode changes
+PASS four independent actor worlds, sizes, cleanup and serial equivalence
+
+--- Historical parallel worker turnover probe, before the corridor lifecycle fix (mode2 = 6 workers, mode5 = 2 workers; only for correctness), 4400 actors (variant,map,arrived,lost,mid_entry,state_hash,actors,ticks) ---
+mode2,rooms2k,0,0,4302,14822566277973077292,4400,20
+mode5,rooms2k,0,0,4302,14822566277973077292,4400,20
+mode2,rooms2k,0,0,4302,14822566277973077292,4400,20
+mode5,rooms2k,0,0,4302,14822566277973077292,4400,20
+mode2,rooms2k,0,0,4302,14822566277973077292,4400,20
+mode2,rooms2k,0,0,4302,14822566277973077292,4400,20
+mode5,rooms2k,0,0,4302,14822566277973077292,4400,20
+mode2,rooms2k,0,0,4302,14822566277973077292,4400,20
+mode5,rooms2k,0,0,4302,14822566277973077292,4400,20
+mode2,rooms2k,0,0,5255,2045479340815939918,4400,96
+mode5,rooms2k,0,0,5255,2045479340815939918,4400,96
+
+--- Fine solver ---
+Checks: finite nonnegative density, empty walls, relative drift <= 1e-05 every tick; 1 vs 6 threads and point counts every 250 ticks. d<0.40 pair counts are measurements.
+rooms2k gap@1000=+3.83% CSR@1000=47.968% gap@1500=+3.63% CSR@2000=99.994% CSR@3000=100.000% peak_pairs=636@1000 max_rel_drift=4.43e-08 deterministic=PASS
+open2k gap@1000=+0.56% CSR@1000=52.944% gap@1500=-2.02% CSR@2000=99.881% CSR@3000=100.000% peak_pairs=358@1000 max_rel_drift=3.12e-08 deterministic=PASS
+maze2k gap@1000=-1.21% CSR@1000=52.407% gap@1500=-1.79% CSR@2000=99.679% CSR@3000=100.000% peak_pairs=890@1000 max_rel_drift=1.74e-07 deterministic=PASS
+extreme2k CSR@1000=13.011% CSR@2000=38.311% CSR@3000=64.243% peak_pairs=26003@1500 max_rel_drift=2.93e-07 deterministic=PASS
+draw/erase on occupied cell, 100 steps after each edit=PASS
+ultra600x preview=130000 initial_preview_pairs=0 max_tile_gap=0.0101 pp (limit 2 pp)
+PASS
+
+--- Extra load trajectories ---
+mega30x load=12500 changes=0 door=-1, final fine=90.5001% volume=91.3659%, maximum arrival=1.9830 pp tile=3.9792 pp TV=8.8603%
+mega30x load=200000 changes=0 door=-1, final fine=37.7884% volume=36.2345%, maximum arrival=1.7152 pp tile=4.0636 pp TV=9.7839%
+mega30x load=50000 changes=1 door=93600, final fine=46.7623% volume=44.6549%, maximum arrival=2.1074 pp tile=2.8865 pp TV=6.2781%
+Additional loads not used for parameter selection
+mega30x load=25000 changes=0 door=-1, final fine=81.3381% volume=80.1511%, maximum arrival=1.5342 pp tile=3.8650 pp TV=6.4087%
+mega30x load=100000 changes=0 door=-1, final fine=51.1567% volume=47.8589%, maximum arrival=3.2977 pp tile=4.1589 pp TV=5.6101%
+mega30x load=37500 changes=1 door=93600, final fine=50.8775% volume=49.5652%, maximum arrival=1.5939 pp tile=3.0098 pp TV=6.8030%
+PASS variable-load wall, injection, nonnegative density and conservation checks
+
+--- WebAssembly including JS array copies ---
+Node.js, P50/P95/P99 {
+  buildMs: 1535,
+  next100kUs: [ 522, 3090, 13454 ],
+  directions100kUs: [ 777, 3098, 9480 ],
+  codes100kUs: [ 271, 2616, 7876 ],
+  changed1pctUs: [ 110, 430, 2289 ],
+  changed5pctUs: [ 444, 876, 2232 ],
+  tickAndSample130kUs: [ 242, 1007, 2130 ]
+}
+PASS {'samples': 130000, 'engine': 'Chromium WebAssembly'}
+Chromium P50/P95/P99 {'buildMs': 1506, 'next100kUs': [400, 1300, 1600], 'directions100kUs': [500, 1400, 2100], 'codes100kUs': [300, 900, 1400], 'changed1pctUs': [100, 300, 800], 'changed5pctUs': [400, 800, 2900], 'tickAndSample130kUs': [200, 400, 700]}
+
+--- Chromium fine ---
+BENCH ultra600x Chromium: 36.62 point-canvas updates/s, 41.61 steps/s, 58.80 animation callbacks/s
+PASS fluid: controls, pause, empty canvas, +500, scene, reload, resume, no JS errors
+PASS native: controls, pause, empty canvas, +500, scene, reload, resume, no JS errors
+
+--- Chromium volume ---
+PASS Chromium regions1 decoding matches full SSE byte for byte
+PASS Chromium rejected truncated coordinates and corridors
+BENCH ultra600x Chromium: 54.04 point-canvas updates/s, 59.52 steps/s, 60.02 animation callbacks/s
+PASS fluid: controls, pause, empty canvas, +500, scene, reload, resume, no JS errors
+PASS native: controls, pause, empty canvas, +500, scene, reload, resume, no JS errors
+
+--- HTTP and SSE web ---
+PASS default ultra600x snapshot
+PASS volume ultra600x occupied brush, erase, clear, inject
+PASS volume mega30x occupied brush, erase, clear, inject
+PASS paused idle, reconnect, reset and two-client map switch
+PASS unsupported modes, speed and paused clear
+PASS injection, wall occupancy, mass conservation and stalled peer
+PASS live clear, empty reconnect and single-unit reinjection
+PASS isolated runtime audit
+
+--- HTTP and SSE regions ---
+PASS 130,000 coordinates identical after skipped frames and a paused late join
+PASS identical full and packed SSE after edits, clear, injection, fallback, dense cells, reconnect
+
+--- Clean MinGW source checkout, prefetch disabled, installed C and C++ ---
+100% tests passed, 0 tests failed out of 6
+100% tests passed, 0 tests failed out of 2
+
+--- Dispatch comparison 1 (kind, chunk 0 = fixed, P50/P95/P99 us) ---
+code bytes 0 us 393.7 895.9 1968.6
+code bytes 2048 us 365.3 971.2 6412.8
+code bytes 4096 us 354.3 765.5 3092.6
+code bytes 8192 us 365.6 855.0 8132.3
+code bytes 16384 us 374.8 741.3 5399.0
+code bytes 32768 us 357.6 1020.4 7576.9
+next cells 0 us 511.9 2607.1 9521.4
+next cells 2048 us 472.4 1219.5 3443.9
+next cells 4096 us 447.4 918.1 2658.2
+next cells 8192 us 464.6 783.4 3085.3
+next cells 16384 us 466.5 726.1 3624.1
+next cells 32768 us 464.1 947.4 7070.2
+directions 0 us 687.5 1586.3 4478.0
+directions 2048 us 624.0 1087.3 3272.4
+directions 4096 us 572.9 1034.3 1899.9
+directions 8192 us 565.1 1357.6 3362.2
+directions 16384 us 569.4 1123.5 2211.3
+directions 32768 us 588.4 1461.0 4936.3
+
+--- Dispatch comparison 2 (kind, chunk 0 = fixed, P50/P95/P99 us) ---
+code bytes 0 us 428.2 1212.4 3191.8
+code bytes 2048 us 416.1 1218.4 1867.1
+code bytes 4096 us 389.1 1018.5 1408.4
+code bytes 8192 us 379.6 794.3 1233.4
+code bytes 16384 us 393.5 1022.9 1224.0
+code bytes 32768 us 392.1 976.9 1723.1
+next cells 0 us 618.3 4242.8 10502.9
+next cells 2048 us 578.5 1248.7 4775.3
+next cells 4096 us 539.3 1127.5 1503.3
+next cells 8192 us 533.7 1035.2 8597.9
+next cells 16384 us 542.8 1193.5 4573.3
+next cells 32768 us 562.4 2096.2 5921.4
+directions 0 us 770.2 3258.0 7330.2
+directions 2048 us 718.0 2477.9 6789.6
+directions 4096 us 686.3 2347.2 6380.4
+directions 8192 us 677.0 1622.1 2801.8
+directions 16384 us 671.6 1480.2 3550.5
+directions 32768 us 689.3 2010.9 7221.6
+
+--- Dispatch comparison 3 (kind, chunk 0 = fixed, P50/P95/P99 us) ---
+code bytes 0 us 468.5 1743.4 2979.1
+code bytes 2048 us 458.9 1307.0 4254.9
+code bytes 4096 us 429.4 896.3 1162.6
+code bytes 8192 us 396.4 743.3 1239.5
+code bytes 16384 us 402.1 893.4 1563.0
+code bytes 32768 us 404.3 1065.4 3155.4
+next cells 0 us 628.5 3152.4 10250.4
+next cells 2048 us 542.7 1273.1 4063.1
+next cells 4096 us 522.0 1486.5 7353.0
+next cells 8192 us 503.4 1175.5 3246.2
+next cells 16384 us 516.4 1115.0 1494.6
+next cells 32768 us 526.7 1389.8 8308.8
+directions 0 us 722.6 1859.0 4299.3
+directions 2048 us 673.4 1736.4 17273.1
+directions 4096 us 599.2 1703.0 3093.7
+directions 8192 us 611.7 1527.6 4984.0
+directions 16384 us 602.6 1233.9 6290.4
+directions 32768 us 613.5 1217.2 2325.7
+
+--- Dispatch comparison 4 (kind, chunk 0 = fixed, P50/P95/P99 us) ---
+code bytes 0 us 415.2 1587.7 3129.3
+code bytes 2048 us 395.8 1022.0 7944.9
+code bytes 4096 us 378.8 764.3 1372.4
+code bytes 8192 us 369.2 739.0 4700.7
+code bytes 16384 us 362.8 714.4 1417.1
+code bytes 32768 us 381.1 753.9 1063.7
+next cells 0 us 580.6 1489.9 6153.1
+next cells 2048 us 554.3 2169.4 11941.9
+next cells 4096 us 523.4 1153.2 1824.2
+next cells 8192 us 507.9 951.7 1702.1
+next cells 16384 us 504.1 898.9 1132.1
+next cells 32768 us 534.1 860.4 1525.0
+directions 0 us 704.4 2616.8 6692.3
+directions 2048 us 645.5 1596.9 5781.1
+directions 4096 us 593.2 1541.3 4597.0
+directions 8192 us 566.0 1116.6 2088.2
+directions 16384 us 580.8 1168.6 3028.6
+directions 32768 us 621.4 1255.7 2816.4
+
+--- Dispatch comparison 5 (kind, chunk 0 = fixed, P50/P95/P99 us) ---
+code bytes 0 us 411.3 2290.4 11660.2
+code bytes 2048 us 401.0 1155.3 2218.1
+code bytes 4096 us 374.5 1113.9 2439.3
+code bytes 8192 us 352.4 787.3 13113.9
+code bytes 16384 us 359.1 1102.7 3675.5
+code bytes 32768 us 377.8 1237.9 2867.4
+next cells 0 us 529.4 1470.1 10002.3
+next cells 2048 us 528.2 2320.2 6474.2
+next cells 4096 us 478.9 1589.9 5268.5
+next cells 8192 us 476.7 1350.7 3895.6
+next cells 16384 us 490.6 1275.5 7410.3
+next cells 32768 us 488.3 1330.3 3793.1
+directions 0 us 691.4 2920.4 14799.9
+directions 2048 us 629.2 1133.1 2386.9
+directions 4096 us 585.1 1380.2 5601.7
+directions 8192 us 583.1 1123.9 2401.7
+directions 16384 us 592.9 1058.1 7270.2
+directions 32768 us 606.5 2497.6 12416.9
