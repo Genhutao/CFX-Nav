@@ -2,7 +2,9 @@
 
 CFX-Nav 是一个独立的 C++17 网格算法库，公开 C99 接口。可以在游戏进程中直接使用，无需启动服务。多名角色共享目标时复用最短路表，单个角色前往任意位置时使用独立寻路。两个可选演示服务共用 HTTP/SSE 网页。
 
-[游戏接入](sdk/README.md) · [C 接口](sdk/include/cfx_nav.h) · [性能与误差](docs/CFX_NAV_CPU_RESULTS.md) · [HTTP/SSE 协议](docs/HTTP_SSE.md) · [下载发布包](https://github.com/Genhutao/CFX-Nav/releases/latest)
+[游戏接入](sdk/README.md) · [C 接口](sdk/include/cfx_nav.h) · [性能与误差](docs/CFX_NAV_CPU_RESULTS.md) · [HTTP/SSE 协议](docs/HTTP_SSE.md) · [下载发布包](https://github.com/Genhutao/CFX-Nav/releases/latest) · [MIT 许可证](LICENSE)
+
+CFX-Nav 采用 [MIT 许可证](LICENSE)，可以用于商业游戏和闭源项目。分发软件副本或实质部分时，请一并保留版权声明和许可声明。第三方组件沿用各自的许可证。
 
 | 使用场景 | 入口 | 能力与限制 |
 | --- | --- | --- |

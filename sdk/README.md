@@ -1,5 +1,7 @@
 # CFX Nav 游戏接入
 
+本 SDK 采用 [MIT 许可证](LICENSE)。将 SDK 拷贝到游戏项目时，请保留 `LICENSE`。CMake 安装时会将许可文本写入安装前缀下的 `share/licenses/cfx_nav/LICENSE`（默认路径）。
+
 这是可独立编译的 CPU 网格算法库。一个句柄管理一张矩形地图，可以按需增加共享目标和密度模型。游戏决定什么时候更新地图、移动角色、执行碰撞和绘制。核心使用 C++17 标准库，公开接口见 [cfx_nav.h](include/cfx_nav.h)。不依赖 Go、OpenMP、图形设备、网页服务或特定游戏引擎。
 
 | 项目需求 | 推荐用法 | 每次更新的工作 |

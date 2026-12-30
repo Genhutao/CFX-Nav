@@ -74,5 +74,6 @@ install(TARGETS cfx_nav EXPORT cfx_navTargets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(FILES include/cfx_nav.h examples/heading_cache.hpp examples/batch_jobs.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/cfx_nav)
 install(EXPORT cfx_navTargets NAMESPACE cfx:: FILE cfx_navConfig.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cfx_nav)

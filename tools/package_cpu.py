@@ -11,6 +11,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = [
+    "LICENSE", "sdk/LICENSE",
     "sdk/README.md", "sdk/CMakeLists.txt", "sdk/build-windows.ps1", "sdk/build-msvc.ps1",
     "sdk/build_wasm.py", "sdk/build/wasm/cfx_nav.mjs", "sdk/build/wasm/cfx_nav.wasm",
     "sdk/build/static/libcfx_nav.a", "sdk/build/static/test_resources.exe",
@@ -74,6 +75,8 @@ def validate_inputs(files):
             invalid.append(name)
     if invalid:
         raise ValueError("missing or invalid archive inputs: " + ", ".join(invalid))
+    if "sdk/LICENSE" in files and (ROOT / "sdk/LICENSE").read_bytes() != (ROOT / "LICENSE").read_bytes():
+        raise ValueError("sdk/LICENSE must match the repository LICENSE")
     for installed, source in INSTALLED_HEADERS.items():
         if installed in files and (ROOT / installed).read_bytes() != (ROOT / source).read_bytes():
             raise ValueError(f"stale installed header {installed}, reinstall the SDK before packaging")
