@@ -42,11 +42,15 @@ struct Jobs {
             require(!cfx_nav_directions(grid,ids.data()+start,count,vectors.data()+start));
         }
     }
-    void verify(uint32_t width) const {
+    void verify(uint32_t width,uint32_t size) const {
         const auto* full=cfx_nav_next_map(grid);
         for (size_t i=0;i<ids.size();++i) {
-            const uint32_t a=ids[i],b=full[a];
-            require(next[i]==b && b!=CFX_NAV_NONE);
+            const uint32_t a=ids[i],b=a<size ? full[a] : CFX_NAV_NONE;
+            require(next[i]==b);
+            if (b==CFX_NAV_NONE) {
+                require(codes[i]==4 && vectors[i].x==0 && vectors[i].y==0);
+                continue;
+            }
             const int dx=int(b%width)-int(a%width),dy=int(b/width)-int(a/width);
             const float scale=dx && dy ? .70710678f : 1.f;
             require(codes[i]==4+dx+3*dy && std::fabs(vectors[i].x-dx*scale)<1.e-6f &&
@@ -125,6 +129,8 @@ void changedSlots(const Jobs& jobs,uint32_t groups,const char* label,bool packed
 } // namespace
 
 int main(int argc,char** argv) {
+    const bool layouts=argc>=2 && !std::strcmp(argv[1],"--layouts");
+    if (layouts) { --argc; ++argv; }
     uint32_t w=2560,h=1440,goal=w-2;
     std::vector<uint8_t> walls;
     if (argc==1) {
@@ -152,22 +158,39 @@ int main(int argc,char** argv) {
     for (auto& v:jobs.ids) v=reachable[random()%reachable.size()];
     const Output types[]={Output::codes,Output::next,Output::directions};
     const char* names[]={"code bytes","next cells","directions"};
-    for (int i=0;i<3;++i)
-        benchmark(names[i],1,[&]{ jobs.run(types[i],0,jobs.ids.size()); });
-    jobs.verify(w);
-    std::fill(jobs.codes.begin(),jobs.codes.end(),255);
-    std::fill(jobs.next.begin(),jobs.next.end(),CFX_NAV_NONE);
-    std::fill(jobs.vectors.begin(),jobs.vectors.end(),cfx_nav_point{2.f,2.f});
-    constexpr unsigned count=6;
-    {
+    auto measure=[&] {
+        for (int i=0;i<3;++i)
+            benchmark(names[i],1,[&]{ jobs.run(types[i],0,jobs.ids.size()); });
+        jobs.verify(w,w*h);
+        std::fill(jobs.codes.begin(),jobs.codes.end(),255);
+        std::fill(jobs.next.begin(),jobs.next.end(),CFX_NAV_NONE);
+        std::fill(jobs.vectors.begin(),jobs.vectors.end(),cfx_nav_point{2.f,2.f});
+        constexpr unsigned count=6;
         cfx_example::BatchJobs host(count);
         const auto n=uint32_t(jobs.ids.size());
         benchmark(names[0],count,[&]{ require(!host.codes(nav.get(),jobs.ids.data(),n,jobs.codes.data())); });
         benchmark(names[1],count,[&]{ require(!host.next(nav.get(),jobs.ids.data(),n,jobs.next.data())); });
         benchmark(names[2],count,[&]{ require(!host.directions(nav.get(),jobs.ids.data(),n,jobs.vectors.data())); });
-    }
-    jobs.verify(w);
+        jobs.verify(w,w*h);
+    };
+    if (layouts) std::puts("layout reachable");
+    measure();
     std::puts("PASS one million independent outputs match the exact route map");
+    if (layouts) {
+        std::mt19937 selector(331);
+        for (auto& v:jobs.ids) if (selector()%4==0) v=CFX_NAV_NONE;
+        std::puts("layout inactive-25pct");
+        measure();
+        random.seed(777);
+        for (auto& v:jobs.ids) v=random()%(w*h);
+        std::puts("layout full-map");
+        measure();
+        for (uint32_t i=0;i<jobs.ids.size();++i) jobs.ids[i]=i%(w*h);
+        std::puts("layout row-major");
+        measure();
+        std::puts("PASS layouts including inactive, blocked and unreachable cells");
+        return 0;
+    }
     changedSlots(jobs,100,"cached 1 percent",false);
     changedSlots(jobs,20,"cached 5 percent",false);
     changedSlots(jobs,100,"codes 1 percent",true);

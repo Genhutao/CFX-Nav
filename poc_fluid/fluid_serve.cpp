@@ -831,15 +831,24 @@ static void publish(std::unique_lock<std::mutex>& lock, bool raw, bool compact) 
   frame->volumes=bool(f.volumes);
   if (!frame->volumes) { raw=true; compact=false; }
   auto start = Timer::now();
-  const double alive=raw ? preview(f,points) : f.volumes->remaining();
-  size_t sampleCount=raw ? points.size() : 0;
+  double alive=0.;
+  size_t sampleCount=0;
   uint32_t literals=0;
   if (compact) {
     constexpr uint32_t maxSamples=130000;
+    alive=f.volumes->remaining();
     if (!frame->dictionary) frame->dictionary=sampleDictionary(*f.volumes);
     runs.resize(f.volumes->regions());
     extra.resize(maxSamples);
-    sampleCount=f.volumes->sampleRuns(runs.data(),extra.data(),maxSamples,literals);
+    // With both subscriber types, emit the legacy positions and compact
+    // representation in one pass over exactly the same region quotas.
+    if (raw) points.resize(size_t(std::min(double(maxSamples),alive+.5)));
+    sampleCount=f.volumes->sampleRuns(runs.data(),extra.data(),maxSamples,literals,
+                                      raw ? points.data() : nullptr);
+    if (raw) points.resize(sampleCount);
+  } else {
+    alive=preview(f,points);
+    sampleCount=points.size();
   }
   double previewMs = std::chrono::duration<double,std::milli>(Timer::now()-start).count();
   const double total = alive+f.arrived;

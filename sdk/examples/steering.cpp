@@ -65,7 +65,7 @@ int main() {
         cache.update(cells.data(),changed,2) || packed.update(cells.data(),&move,1) || !sameAsFull()) return 6;
     cells[1]=0;
     move.cell=cells[1];
-    if (cache.update(cells.data(),changed,1) || packed.update(cells.data(),&move,1) || !sameAsFull()) return 7;
+    if (cache.update_moves(cells.data(),&move,1) || packed.update(cells.data(),&move,1) || !sameAsFull()) return 7;
     // Old directions stay valid until the new field commits.
     const uint32_t newGoal=0;
     if (cfx_nav_begin_update(grid.get(),nullptr,0,&newGoal,1)) return 8;

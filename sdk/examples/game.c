@@ -16,7 +16,16 @@ static int demo(cfx_nav* nav) {
     cfx_nav_edit doors[]={{CELL(5,1),1},{CELL(5,5),0}};
     for (i=0;i<H;++i) walls[CELL(5,i)]=1;
     walls[CELL(5,1)]=0;
-    if (cfx_nav_build(nav,walls,W,exits,2)) return 1;
+    /* Reserve once at load time. Upload one row per call here. A game
+     * may spread both the upload and the solve over several frames. */
+    if (cfx_nav_reserve_updates(nav,2,2) || cfx_nav_begin_build(nav,exits,2)) return 1;
+    for (i=0;i<W*H;i+=W)
+        if (cfx_nav_write_tiles(nav,i,walls+i,W)) return 1;
+    {
+        int rc;
+        do { rc=cfx_nav_pump(nav,32); } while (rc==CFX_NAV_MORE);
+        if (rc!=CFX_NAV_OK) return 1;
+    }
     /* Store one byte per actor. Refresh all slots after a map change. */
     {
         uint8_t codes[3];

@@ -1,4 +1,5 @@
 #include "batch_jobs.hpp"
+#include "heading_cache.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -18,8 +19,8 @@ static void compare(cfx_example::BatchJobs& team,const cfx_nav* grid,
     const auto* next=cfx_nav_next_map(grid);
     std::vector<uint8_t> codes(count+1,99);
     std::vector<cfx_nav_point> vectors(count+1,{2.f,2.f});
-    std::vector<uint32_t> moved(ids.begin(),ids.begin()+count);
-    moved.push_back(77);
+    std::vector<uint32_t> moved(size_t(count)+1,77);
+    std::copy_n(ids.begin(),count,moved.begin());
     CHECK(!team.codes(grid,ids.data(),count,codes.data()));
     CHECK(!team.directions(grid,ids.data(),count,vectors.data()));
     CHECK(!team.next(grid,moved.data(),count,moved.data()));
@@ -33,6 +34,104 @@ static void compare(cfx_example::BatchJobs& team,const cfx_nav* grid,
         CHECK(codes[i]==code);
         CHECK(std::abs(vectors[i].x-dx*k)<1e-6f && std::abs(vectors[i].y-dy*k)<1e-6f);
     }
+}
+
+static void cacheEvents(cfx_nav* grid,uint32_t goal) {
+    constexpr uint32_t slots=8193, w=1024;
+    std::vector<uint32_t> cells(slots);
+    for (uint32_t i=0;i<slots;++i) cells[i]=i%w;
+    cfx_example::HeadingCache cache(grid,slots);
+    CHECK(!cache.update_moves(cells.data(),nullptr,0));
+    auto verify=[&] {
+        std::vector<cfx_nav_point> full(slots);
+        CHECK(!cfx_nav_directions(grid,cells.data(),slots,full.data()));
+        for (uint32_t i=0;i<slots;++i) {
+            CHECK(cache.headings()[i].x==full[i].x);
+            CHECK(cache.headings()[i].y==full[i].y);
+        }
+    };
+    verify();
+    std::vector<cfx_nav_move> events;
+    for (uint32_t i=0;i<4099;++i) {
+        const uint32_t slot=(97*i)%slots;
+        const uint32_t cell=i%3 ? w+i%w : CFX_NAV_NONE;
+        events.push_back({slot,cell});
+        cells[slot]=cell;
+    }
+    // The final event for slot zero falls in a different temporary block.
+    events.push_back({0,goal});
+    cells[0]=goal;
+    CHECK(!cache.update_moves(cells.data(),events.data(),uint32_t(events.size())));
+    verify();
+    const cfx_nav_move bad[]={{0,1},{slots,0}};
+    CHECK(cache.update_moves(cells.data(),bad,2)==CFX_NAV_INVALID);
+    CHECK(cache.update_moves(nullptr,bad,1)==CFX_NAV_INVALID);
+    CHECK(cache.update_moves(cells.data(),nullptr,1)==CFX_NAV_INVALID);
+    verify();
+    std::vector<uint32_t> changed(4097);
+    for (uint32_t i=0;i<changed.size();++i) {
+        changed[i]=i+159;
+        cells[changed[i]]=i%2 ? goal : i%w;
+    }
+    CHECK(!cache.update(cells.data(),changed.data(),uint32_t(changed.size())));
+    verify();
+    // The endpoints still suggest a dense range, but a middle slot is outside it.
+    changed[97]=slots-1;
+    cells.back()=cache.headings().back().x==0.f ? 0 : CFX_NAV_NONE;
+    CHECK(!cache.update(cells.data(),changed.data(),uint32_t(changed.size())));
+    verify();
+    // No movement events arrive on a retarget, yet every cached entry must refresh.
+    const uint32_t newGoal=w;
+    CHECK(!cfx_nav_retarget(grid,&newGoal,1));
+    CHECK(!cache.update_moves(cells.data(),nullptr,0));
+    verify();
+    cache.invalidate();
+    cells[0]=newGoal;
+    CHECK(!cache.update_moves(cells.data(),nullptr,0));
+    verify();
+}
+
+static void singleGoal(cfx_nav* grid,cfx_example::BatchJobs& serial,cfx_example::BatchJobs& team,
+                       uint32_t goal) {
+    constexpr uint32_t w=1024, n=w*w, count=65536+107;
+    CHECK(!cfx_nav_retarget(grid,&goal,1));
+    std::mt19937 rng(1528);
+    std::vector<uint32_t> ids(count);
+    for (auto& v:ids) v=rng()%n; // walls and open but unreachable cells
+    ids[3]=goal;
+    ids[5]=1;
+    compare(serial,grid,ids,count);
+    for (uint32_t i=0;i<count;++i)
+        if (i%5==0) ids[i]=(i%2 ? CFX_NAV_NONE : n);
+    compare(serial,grid,ids,count);
+    compare(team,grid,ids,count);
+
+    std::vector<uint8_t> codes(count+1,55), expected=codes;
+    std::vector<cfx_nav_move> events(count);
+    const auto* map=cfx_nav_direction_map(grid);
+    for (uint32_t i=0;i<count;++i) {
+        const uint32_t slot=rng()%(count-1);
+        events[i]={slot,ids[i]};
+        expected[slot]=ids[i]<n ? map[ids[i]] : 4;
+    }
+    const auto last=events.back();
+    events.back().slot=count;
+    CHECK(cfx_nav_update_codes(grid,events.data(),count,codes.data(),count)==CFX_NAV_INVALID);
+    CHECK(std::all_of(codes.begin(),codes.end(),[](uint8_t c){return c==55;}));
+    events.back()=last;
+    CHECK(!cfx_nav_update_codes(grid,events.data(),count,codes.data(),count));
+    CHECK(codes==expected);
+
+    // Adversarial layout samples: unexpected holes between nearby probe pairs
+    // must stay safe. The same holds when every sampled ID is invalid.
+    for (uint32_t i=0;i<32;++i) {
+        const auto a=i*(count/32);
+        ids[a]=1; ids[a+1]=2;
+    }
+    compare(serial,grid,ids,count);
+    for (uint32_t i=0;i<32;++i) ids[i*(count/32)]=CFX_NAV_NONE;
+    compare(serial,grid,ids,count);
+    cacheEvents(grid,goal);
 }
 
 int main() {
@@ -74,5 +173,6 @@ int main() {
     compare(team,grid.get(),ids,uint32_t(ids.size()));
     cfx_example::BatchJobs tiny(3,7);
     for (unsigned i=0;i<1000;++i) compare(tiny,grid.get(),ids,8+rng()%80);
-    std::puts("PASS scattered and sorted batches, 1/3/4 workers, in-place IDs and short tails");
+    singleGoal(grid.get(),serial,team,goals.front());
+    std::puts("PASS scattered, sorted and mixed batches, sparse events, in-place IDs and short tails");
 }

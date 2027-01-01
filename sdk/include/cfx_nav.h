@@ -20,7 +20,8 @@
 extern "C" {
 #endif
 
-#define CFX_NAV_VERSION 0x00010000u
+/* Major in the upper 16 bits, minor and patch in the low two bytes. */
+#define CFX_NAV_VERSION 0x00010100u
 #define CFX_NAV_NONE UINT32_MAX
 typedef struct cfx_nav cfx_nav;
 typedef struct cfx_nav_query cfx_nav_query;
@@ -79,16 +80,28 @@ CFX_NAV_API int32_t cfx_nav_build(cfx_nav* nav, const uint8_t* tiles, uint32_t s
 CFX_NAV_API int32_t cfx_nav_patch(cfx_nav* nav, const cfx_nav_edit* edits, uint32_t count);
 CFX_NAV_API int32_t cfx_nav_retarget(cfx_nav* nav, const uint32_t* goals, uint32_t count);
 
-/* Optional cooperative field rebuild (volume_side=0, no QUERY_ONLY). Reserve at
- * load time after build to allocate the back grid and input buffers. Begin
- * copies a batch of edits and/or replacement goals. NULL,0 keeps the goals.
+/* Optional cooperative field build (volume_side=0, no QUERY_ONLY). Reserve
+ * at load time, even before the first build, to allocate the front and back
+ * grids and input buffers. On an existing map begin_update copies a batch
+ * of edits and/or replacement goals. NULL,0 keeps the goals.
  * The final map must have open goals, checked by pump after applying edits.
  * Reads keep seeing the old map until pump returns OK and swaps in the new
- * one. A unit copies up to 8 cells, applies one edit, seeds one goal, visits
- * one vertex or skips one empty distance bucket. The budget is not a timer.
- * With sufficient reservation, begin and pump allocate no memory. No threads
- * are started. Cancel and errors preserve the last completed map. */
+ * one. A unit copies or clears up to 8 cells, applies one edit, seeds one goal,
+ * visits one cell, advances one span link or skips one empty distance bucket.
+ * The budget limits work, not elapsed time.
+ * With sufficient reservation, begin, write_tiles and pump allocate no memory.
+ * No threads are started. Cancel and errors preserve the last completed map. */
 CFX_NAV_API int32_t cfx_nav_reserve_updates(cfx_nav* nav,uint32_t max_edits,uint32_t max_goals);
+/* Since 1.1. Start the first map or a full replacement by copying the goals.
+ * Then submit exactly width*height tile bytes (same encoding as build) in
+ * contiguous row-major chunks, without padding. first is the zero-based cell
+ * ID of the next expected byte. Each successful write copies count>0 bytes
+ * and returns OK. Invalid chunks do not advance first and may be retried.
+ * Until all bytes arrive pump returns NOT_READY and the upload stays open.
+ * After the last write, call pump until OK, or cancel_update at any time.
+ * Before the first commit no map is visible. A blocked goal aborts the solve. */
+CFX_NAV_API int32_t cfx_nav_begin_build(cfx_nav* nav,const uint32_t* goals,uint32_t goal_count);
+CFX_NAV_API int32_t cfx_nav_write_tiles(cfx_nav* nav,uint32_t first,const uint8_t* tiles,uint32_t count);
 CFX_NAV_API int32_t cfx_nav_begin_update(cfx_nav* nav,const cfx_nav_edit* edits,uint32_t count,
                                         const uint32_t* goals,uint32_t goal_count);
 CFX_NAV_API int32_t cfx_nav_pump(cfx_nav* nav,uint32_t work_units);

@@ -17,10 +17,12 @@ SDK = [
     "sdk/build/static/libcfx_nav.a", "sdk/build/static/test_resources.exe",
     "docs/CFX_NAV_CPU_RESULTS.md", "docs/cpu/checks.txt", "docs/cpu/run-1.txt",
     "docs/cpu/run-2.txt", "docs/cpu/run-3.txt", "docs/cpu/actors-before.txt", "docs/cpu/actors-scheduled.txt",
+    "docs/FLOW.md", "docs/flow/checks.txt", "docs/flow/medians.csv", "docs/flow/memory.csv",
+    "docs/flow/modes.csv", "docs/flow/rounds.csv", "docs/flow/web.txt",
 ]
 SDK += ["sdk/build/shared/" + f for f in (
     "cfx_nav.dll", "libcfx_nav.dll.a", "cfx_game.exe", "cfx_steering.exe", "Game.exe",
-    "test_routes.exe", "test_mass.exe", "test_jobs.exe", "bench_nav.exe", "bench_jobs.exe")]
+    "test_routes.exe", "test_mass.exe", "test_jobs.exe", "bench_nav.exe", "bench_jobs.exe", "bench_flow.exe")]
 INSTALLED_HEADERS = {}
 for kind in ("msvc-release", "msvc-static"):
     prefix = "sdk/build/" + kind + "/install/"
@@ -34,11 +36,12 @@ SDK += ["sdk/build/msvc-release/install/bin/" + f for f in ("cfx_nav.dll", "game
 
 WEB = [
     "README.md", "build-windows.ps1", "tools/package_cpu.py", "tools/measure_cpu.py", "docs/HTTP_SSE.md",
+    "tools/measure_flow.py",
 ]
 WEB += ["pathfinder/native/" + f for f in (
     "go.mod", "cfx_core.cpp", "cfx_extents.cpp", "cfx_extents.h", "cfx_extents_internal.hpp", "cfx_main.go",
     "cfx_main_test.go", "ui.html", "tests/audit_agents.cpp", "build/cfx-nav.exe",
-    "build/audit_agents.exe")]
+    "build/audit_agents.exe", "tests/audit_flow.cpp", "build/audit_flow.exe")]
 WEB += ["poc_fluid/" + f for f in (
     "fluid_serve.cpp", "fluid_http.h", "fluid_base64.h", "audit_browser.py", "audit_fluid.cpp",
     "audit_web_runtime.py", "audit_regions.py", "audit_game_jobs.py", "audit_volume.cpp", "audit_base64.cpp",
@@ -55,12 +58,12 @@ def sources():
     # Explicit inputs also keep local experiments and build caches private.
     for folder, names in (
         ("include", ("cfx_nav.h",)),
-        ("src", ("cfx_nav.cpp", "route_grid.hpp", "route_update.hpp", "path_query.hpp", "mass_grid.hpp")),
+        ("src", ("cfx_nav.cpp", "route_grid.hpp", "route_update.hpp", "span_field.hpp", "path_query.hpp", "mass_grid.hpp")),
         ("bindings", ("CfxNav.cs", "nav.mjs", "nav.rs")),
         ("examples", ("game.c", "steering.cpp", "heading_cache.hpp", "batch_jobs.hpp",
                       "Game.cs", "game.rs", "game.mjs", "game.py")),
         ("tests", ("test_routes.cpp", "test_mass.cpp", "test_jobs.cpp", "test_resources.cpp", "test_wasm.py",
-                   "bench_nav.cpp", "bench_jobs.cpp", "bench_wasm.mjs")),
+                   "bench_nav.cpp", "bench_jobs.cpp", "bench_flow.cpp", "bench_wasm.mjs")),
         ("tests/consumer", ("CMakeLists.txt", "consumer.c", "consumer.cpp")),
     ):
         for name in names:
@@ -122,12 +125,14 @@ def exercise(path, full):
         for filename in ("cfx_game", "cfx_steering", "Game", "test_routes", "test_mass", "test_jobs"):
             run(cwd / "sdk/build/shared" / (filename + ".exe"))
         run(cwd / "sdk/build/static/test_resources.exe")
+        run(cwd / "sdk/build/shared/bench_flow.exe", "--stream", "--samples", "1")
         run(cwd / "sdk/build/msvc-release/install/bin/game_rust.exe")
         run(sys.executable, "-B", "sdk/examples/game.py", "sdk/build/shared/cfx_nav.dll")
         run("node", "sdk/examples/game.mjs")
         if full:
             run(cwd / "poc_fluid/build/audit_base64.exe")
             run(cwd / "pathfinder/native/build/audit_agents.exe")
+            run(cwd / "pathfinder/native/build/audit_flow.exe", "--stress")
             run(sys.executable, "-B", "poc_fluid/audit_web_runtime.py")
             run(sys.executable, "-B", "poc_fluid/audit_regions.py")
         print("PASS clean extraction " + path.name, flush=True)

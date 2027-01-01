@@ -65,6 +65,8 @@ namespace Cfx
         [DllImport(Library, CallingConvention=Cdecl)] static extern int cfx_nav_patch(Handle h,[In] NavEdit[] edits,uint count);
         [DllImport(Library, CallingConvention=Cdecl)] static extern int cfx_nav_retarget(Handle h,[In] uint[] goals,uint n);
         [DllImport(Library, CallingConvention=Cdecl)] static extern int cfx_nav_reserve_updates(Handle h,uint edits,uint goals);
+        [DllImport(Library, CallingConvention=Cdecl)] static extern int cfx_nav_begin_build(Handle h,[In] uint[] goals,uint n);
+        [DllImport(Library, CallingConvention=Cdecl)] static extern int cfx_nav_write_tiles(Handle h,uint first,[In] byte[] tiles,uint count);
         [DllImport(Library, CallingConvention=Cdecl)] static extern int cfx_nav_begin_update(Handle h,[In] NavEdit[] edits,uint n,[In] uint[] goals,uint k);
         [DllImport(Library, CallingConvention=Cdecl)] static extern int cfx_nav_pump(Handle h,uint units);
         [DllImport(Library, CallingConvention=Cdecl)] static extern void cfx_nav_cancel_update(Handle h);
@@ -124,6 +126,15 @@ namespace Cfx
         }
         public uint Next(uint cell) { return cfx_nav_next(handle,cell); }
         public void ReserveUpdates(uint edits,uint goals) { Check(cfx_nav_reserve_updates(handle,edits,goals)); }
+        // Supply chunks in cell order. The byte buffer can be reused as soon
+        // as WriteTiles returns. After the final chunk call Pump until true.
+        public void BeginBuild(uint[] goals) {
+            if (goals == null) throw new ArgumentNullException("goals");
+            Check(cfx_nav_begin_build(handle,goals,(uint)goals.Length));
+        }
+        public void WriteTiles(uint first,byte[] tiles,int count = -1) {
+            Check(cfx_nav_write_tiles(handle,first,tiles,Count(tiles,tiles,count)));
+        }
         public void BeginUpdate(NavEdit[] edits,uint[] replacementGoals = null) {
             Check(cfx_nav_begin_update(handle,edits,edits == null ? 0u : (uint)edits.Length,
                                        replacementGoals,replacementGoals == null ? 0u : (uint)replacementGoals.Length));

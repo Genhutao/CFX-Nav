@@ -1,0 +1,265 @@
+suite,scene,operation,agents,version,p50_us,p95_us,p99_us
+jobs,full-map,code bytes-t1,1000000,after,2330.0,3856.8,4676.2
+jobs,full-map,code bytes-t1,1000000,before,2487.3,4763.4,6093.2
+jobs,full-map,code bytes-t6,1000000,after,408.6,704.7,1255.8
+jobs,full-map,code bytes-t6,1000000,before,395.8,732.0,1144.9
+jobs,full-map,directions-t1,1000000,after,3062.1,4440.4,5812.5
+jobs,full-map,directions-t1,1000000,before,3298.8,5404.0,6754.1
+jobs,full-map,directions-t6,1000000,after,542.2,930.6,1037.1
+jobs,full-map,directions-t6,1000000,before,573.4,857.9,969.5
+jobs,full-map,next cells-t1,1000000,after,3197.4,5079.9,6477.9
+jobs,full-map,next cells-t1,1000000,before,13865.7,19325.6,22960.4
+jobs,full-map,next cells-t6,1000000,after,509.4,715.6,955.1
+jobs,full-map,next cells-t6,1000000,before,2099.7,2804.3,3357.2
+jobs,inactive-25pct,code bytes-t1,1000000,after,2051.7,3231.4,4540.4
+jobs,inactive-25pct,code bytes-t1,1000000,before,4135.1,7256.2,7795.3
+jobs,inactive-25pct,code bytes-t6,1000000,after,322.2,472.8,631.6
+jobs,inactive-25pct,code bytes-t6,1000000,before,608.2,1060.8,2183.3
+jobs,inactive-25pct,directions-t1,1000000,after,2808.4,4645.3,5825.9
+jobs,inactive-25pct,directions-t1,1000000,before,5431.0,8543.6,9736.6
+jobs,inactive-25pct,directions-t6,1000000,after,516.0,719.5,868.6
+jobs,inactive-25pct,directions-t6,1000000,before,705.0,1050.7,1371.5
+jobs,inactive-25pct,next cells-t1,1000000,after,2783.0,4529.1,4920.9
+jobs,inactive-25pct,next cells-t1,1000000,before,6515.1,11420.4,12143.6
+jobs,inactive-25pct,next cells-t6,1000000,after,490.6,635.2,796.7
+jobs,inactive-25pct,next cells-t6,1000000,before,731.5,1705.5,2671.1
+jobs,reachable,code bytes-t1,1000000,after,2210.4,3765.7,4981.5
+jobs,reachable,code bytes-t1,1000000,before,2254.2,3191.3,3540.6
+jobs,reachable,code bytes-t6,1000000,after,356.8,503.2,782.0
+jobs,reachable,code bytes-t6,1000000,before,340.6,528.3,785.7
+jobs,reachable,directions-t1,1000000,after,2940.1,4064.6,4477.2
+jobs,reachable,directions-t1,1000000,before,2903.9,5080.8,5782.3
+jobs,reachable,directions-t6,1000000,after,572.6,917.7,1127.9
+jobs,reachable,directions-t6,1000000,before,483.9,801.4,1213.1
+jobs,reachable,next cells-t1,1000000,after,2688.2,4003.2,4203.2
+jobs,reachable,next cells-t1,1000000,before,2821.2,5137.3,8101.1
+jobs,reachable,next cells-t6,1000000,after,448.1,639.8,823.2
+jobs,reachable,next cells-t6,1000000,before,427.0,774.5,1406.5
+jobs,row-major,code bytes-t1,1000000,after,630.1,965.0,1223.3
+jobs,row-major,code bytes-t1,1000000,before,594.7,1016.9,1918.5
+jobs,row-major,code bytes-t6,1000000,after,114.7,187.5,262.9
+jobs,row-major,code bytes-t6,1000000,before,120.2,375.8,504.5
+jobs,row-major,directions-t1,1000000,after,1273.0,1838.9,2727.8
+jobs,row-major,directions-t1,1000000,before,1402.4,1876.7,2184.9
+jobs,row-major,directions-t6,1000000,after,171.1,256.9,325.1
+jobs,row-major,directions-t6,1000000,before,179.0,384.5,565.1
+jobs,row-major,next cells-t1,1000000,after,1103.8,2017.5,2660.4
+jobs,row-major,next cells-t1,1000000,before,2198.6,3577.4,3962.2
+jobs,row-major,next cells-t6,1000000,after,154.4,301.2,604.1
+jobs,row-major,next cells-t6,1000000,before,495.5,1486.1,1828.4
+native,cross2k,field,2000,after,83.3,138.1,431.0
+native,cross2k,field,2000,before,840.3,1994.8,3962.9
+native,cross2k,step,2000,after,609.9,1143.7,1649.4
+native,cross2k,step,2000,before,1062.5,2029.1,2849.2
+native,cross2k,topology,2000,after,43.7,61.3,291.6
+native,cross2k,topology,2000,before,173.4,568.5,1070.0
+native,extreme2k,field,2000,after,56.1,77.3,145.8
+native,extreme2k,field,2000,before,1221.0,1906.6,4622.8
+native,extreme2k,step,2000,after,666.2,996.3,1404.2
+native,extreme2k,step,2000,before,1042.7,1394.3,2093.2
+native,extreme2k,topology,2000,after,43.9,49.9,61.3
+native,extreme2k,topology,2000,before,270.5,1431.6,3258.0
+native,maze2k,field,2000,after,125.2,161.6,409.0
+native,maze2k,field,2000,before,1206.4,2809.9,3876.7
+native,maze2k,step,2000,after,506.8,987.8,1948.3
+native,maze2k,step,2000,before,684.3,875.1,999.5
+native,maze2k,topology,2000,after,44.0,54.8,89.3
+native,maze2k,topology,2000,before,289.7,1173.1,2208.5
+native,mega30x,field,50000,after,6331.8,8832.6,9036.4
+native,mega30x,field,50000,before,14268.8,19958.0,35334.1
+native,mega30x,step,50000,after,6744.1,12890.2,16136.1
+native,mega30x,step,50000,before,8065.3,14627.8,14794.8
+native,mega30x,topology,50000,after,1054.8,2450.1,3648.8
+native,mega30x,topology,50000,before,2440.0,3763.8,4979.5
+native,open2k,field,2000,after,149.4,185.4,330.9
+native,open2k,field,2000,before,1148.2,2741.3,3882.5
+native,open2k,step,2000,after,515.5,831.5,1096.5
+native,open2k,step,2000,before,683.9,1126.7,1754.4
+native,open2k,topology,2000,after,42.7,50.4,168.3
+native,open2k,topology,2000,before,216.5,1190.6,3683.3
+native,oppose2k,field,2000,after,72.5,109.0,973.6
+native,oppose2k,field,2000,before,1057.7,2297.9,3110.1
+native,oppose2k,step,2000,after,613.2,880.4,1299.9
+native,oppose2k,step,2000,before,1054.6,1682.1,2782.2
+native,oppose2k,topology,2000,after,42.7,106.0,175.9
+native,oppose2k,topology,2000,before,215.5,819.7,2279.7
+native,rooms2k,field,2000,after,146.1,198.8,533.7
+native,rooms2k,field,2000,before,1312.6,2877.5,3805.2
+native,rooms2k,step,2000,after,611.9,1019.4,1777.4
+native,rooms2k,step,2000,before,888.2,1136.2,1570.6
+native,rooms2k,topology,2000,after,44.1,60.2,209.8
+native,rooms2k,topology,2000,before,284.3,973.9,1444.0
+native,ultra600x,field,50000,after,109447.4,128879.8,128879.8
+native,ultra600x,field,50000,before,229442.6,319477.5,319477.5
+native,ultra600x,step,50000,after,16631.8,22564.5,26336.8
+native,ultra600x,step,50000,before,21365.9,29736.1,48689.3
+native,ultra600x,topology,50000,after,8302.5,17217.7,17217.7
+native,ultra600x,topology,50000,before,43608.8,62704.9,62704.9
+sdk,gates-256,build,0,after,399.8,474.9,498.3
+sdk,gates-256,build,0,before,1421.3,1610.6,1721.7
+sdk,gates-256,near-goal,0,after,327.4,554.8,788.6
+sdk,gates-256,near-goal,0,before,3849.3,5430.5,7037.4
+sdk,gates-256,peripheral-x128,0,after,0.163,0.184,0.298
+sdk,gates-256,peripheral-x128,0,before,0.144,0.277,0.812
+sdk,gates-256,retarget,0,after,193.0,233.1,286.8
+sdk,gates-256,retarget,0,before,1565.7,2120.7,2282.3
+sdk,gates-256,slice-2048,0,after,3.6,6.6,13.0
+sdk,gates-256,slice-2048,0,before,61.6,115.0,186.9
+sdk,gates-256,staged-total,0,after,274.2,384.4,532.6
+sdk,gates-256,staged-total,0,before,1324.6,1613.3,3036.2
+sdk,gates-2560,build,0,after,46287.9,57484.4,69515.4
+sdk,gates-2560,build,0,before,245223.7,294706.9,351529.8
+sdk,gates-2560,near-goal,0,after,44108.4,63109.7,63767.7
+sdk,gates-2560,near-goal,0,before,254968.0,712242.7,753962.3
+sdk,gates-2560,peripheral-x128,0,after,0.172,0.198,0.284
+sdk,gates-2560,peripheral-x128,0,before,0.142,0.189,0.512
+sdk,gates-2560,retarget,0,after,28089.1,32253.0,35615.0
+sdk,gates-2560,retarget,0,before,243135.0,274194.9,285518.8
+sdk,gates-2560,slice-2048,0,after,5.0,9.8,19.2
+sdk,gates-2560,slice-2048,0,before,151.6,300.4,629.4
+sdk,gates-2560,staged-total,0,after,36245.0,52661.6,54951.9
+sdk,gates-2560,staged-total,0,before,324908.5,375363.7,391844.2
+sdk,imported,build,0,after,65657.2,74779.9,87274.6
+sdk,imported,build,0,before,165335.0,222428.8,244309.6
+sdk,imported,retarget,0,after,42487.5,49102.1,52523.8
+sdk,imported,retarget,0,before,163559.1,198082.7,198521.2
+sdk,open-2560,build,0,after,26015.8,38669.6,39830.6
+sdk,open-2560,build,0,before,199539.1,261894.0,282989.7
+sdk,open-2560,retarget,0,after,10260.0,13607.6,14482.3
+sdk,open-2560,retarget,0,before,206431.2,266907.1,299768.2
+sdk,scattered-384,build,0,after,4778.3,7494.3,8596.0
+sdk,scattered-384,build,0,before,4481.0,5799.8,6764.3
+sdk,scattered-384,retarget,0,after,4340.2,5717.9,6517.4
+sdk,scattered-384,retarget,0,before,4596.9,5342.7,5799.4
+sdk,shared-gates,build-plus-flow,1,after,388.4,567.0,728.4
+sdk,shared-gates,build-plus-flow,1,before,1470.6,1849.3,2033.8
+sdk,shared-gates,build-plus-flow,2,after,389.6,727.8,756.1
+sdk,shared-gates,build-plus-flow,2,before,1420.4,2113.0,2399.6
+sdk,shared-gates,build-plus-flow,4,after,377.6,610.6,700.5
+sdk,shared-gates,build-plus-flow,4,before,1563.9,1800.0,2525.1
+sdk,shared-gates,build-plus-flow,8,after,392.2,575.4,773.0
+sdk,shared-gates,build-plus-flow,8,before,1566.6,2663.6,3048.8
+sdk,shared-gates,build-plus-flow,16,after,385.5,719.0,1076.6
+sdk,shared-gates,build-plus-flow,16,before,1512.8,2154.0,2896.3
+sdk,shared-gates,build-plus-flow,64,after,390.1,548.1,771.3
+sdk,shared-gates,build-plus-flow,64,before,1567.2,2112.8,2385.2
+sdk,shared-gates,terrain-plus-astar,1,after,292.6,957.7,1029.1
+sdk,shared-gates,terrain-plus-astar,1,before,266.1,974.2,1325.2
+sdk,shared-gates,terrain-plus-astar,2,after,770.1,1374.5,2766.3
+sdk,shared-gates,terrain-plus-astar,2,before,743.5,1338.6,1496.0
+sdk,shared-gates,terrain-plus-astar,4,after,1208.0,3286.9,3764.5
+sdk,shared-gates,terrain-plus-astar,4,before,1177.3,2222.9,3426.6
+sdk,shared-gates,terrain-plus-astar,8,after,2865.8,4437.8,5608.0
+sdk,shared-gates,terrain-plus-astar,8,before,2774.3,5407.8,5484.0
+sdk,shared-gates,terrain-plus-astar,16,after,5171.8,6210.2,7235.9
+sdk,shared-gates,terrain-plus-astar,16,before,5002.3,8278.7,9039.1
+sdk,shared-gates,terrain-plus-astar,64,after,20732.0,26508.7,26674.1
+sdk,shared-gates,terrain-plus-astar,64,before,20589.7,24955.9,27272.2
+sdk,shared-gates,warm-flow-x128,1,after,0.009,0.011,0.011
+sdk,shared-gates,warm-flow-x128,1,before,0.009,0.012,0.013
+sdk,shared-gates,warm-flow-x128,2,after,0.01,0.015,0.026
+sdk,shared-gates,warm-flow-x128,2,before,0.012,0.015,0.016
+sdk,shared-gates,warm-flow-x128,4,after,0.013,0.02,0.023
+sdk,shared-gates,warm-flow-x128,4,before,0.016,0.02,0.021
+sdk,shared-gates,warm-flow-x128,8,after,0.016,0.025,0.03
+sdk,shared-gates,warm-flow-x128,8,before,0.022,0.027,0.028
+sdk,shared-gates,warm-flow-x128,16,after,0.025,0.038,0.039
+sdk,shared-gates,warm-flow-x128,16,before,0.034,0.041,0.043
+sdk,shared-gates,warm-flow-x128,64,after,0.105,0.143,0.476
+sdk,shared-gates,warm-flow-x128,64,before,0.116,0.138,0.239
+sdk,shared-open,build-plus-flow,1,after,271.3,320.6,359.6
+sdk,shared-open,build-plus-flow,1,before,1392.1,1862.9,1972.2
+sdk,shared-open,build-plus-flow,2,after,285.8,483.2,560.8
+sdk,shared-open,build-plus-flow,2,before,1423.8,2018.9,2140.9
+sdk,shared-open,build-plus-flow,4,after,287.7,389.7,471.1
+sdk,shared-open,build-plus-flow,4,before,1456.6,2288.7,2727.7
+sdk,shared-open,build-plus-flow,8,after,274.5,350.0,479.7
+sdk,shared-open,build-plus-flow,8,before,1364.4,1723.0,2182.7
+sdk,shared-open,build-plus-flow,16,after,243.2,344.1,359.5
+sdk,shared-open,build-plus-flow,16,before,1325.2,2010.3,2204.7
+sdk,shared-open,build-plus-flow,64,after,250.9,336.9,378.3
+sdk,shared-open,build-plus-flow,64,before,1401.3,2469.6,3595.6
+sdk,shared-open,build-plus-flow,256,after,260.7,390.0,478.7
+sdk,shared-open,build-plus-flow,256,before,1433.9,2147.6,2423.3
+sdk,shared-open,build-plus-flow,1024,after,253.7,368.9,405.3
+sdk,shared-open,build-plus-flow,1024,before,1365.9,1609.6,1667.6
+sdk,shared-open,build-plus-flow,4096,after,297.7,435.8,905.0
+sdk,shared-open,build-plus-flow,4096,before,1376.3,1772.7,2191.7
+sdk,shared-open,terrain-plus-astar,1,after,18.9,24.2,25.3
+sdk,shared-open,terrain-plus-astar,1,before,23.5,47.1,67.1
+sdk,shared-open,terrain-plus-astar,2,after,19.1,25.0,25.9
+sdk,shared-open,terrain-plus-astar,2,before,23.6,40.5,44.7
+sdk,shared-open,terrain-plus-astar,4,after,21.1,25.4,105.5
+sdk,shared-open,terrain-plus-astar,4,before,24.0,52.5,200.1
+sdk,shared-open,terrain-plus-astar,8,after,19.6,26.4,28.0
+sdk,shared-open,terrain-plus-astar,8,before,23.2,33.5,93.7
+sdk,shared-open,terrain-plus-astar,16,after,20.0,26.3,37.5
+sdk,shared-open,terrain-plus-astar,16,before,25.9,33.7,58.7
+sdk,shared-open,terrain-plus-astar,64,after,26.2,35.2,41.8
+sdk,shared-open,terrain-plus-astar,64,before,33.3,46.9,78.4
+sdk,shared-open,terrain-plus-astar,256,after,52.4,96.6,103.3
+sdk,shared-open,terrain-plus-astar,256,before,61.9,83.3,188.6
+sdk,shared-open,terrain-plus-astar,1024,after,151.7,219.1,412.5
+sdk,shared-open,terrain-plus-astar,1024,before,173.1,240.2,276.4
+sdk,shared-open,terrain-plus-astar,4096,after,574.0,775.5,1262.2
+sdk,shared-open,terrain-plus-astar,4096,before,638.7,931.1,1016.7
+sdk,shared-open,warm-flow-x128,1,after,0.008,0.009,0.009
+sdk,shared-open,warm-flow-x128,1,before,0.009,0.011,0.012
+sdk,shared-open,warm-flow-x128,2,after,0.009,0.012,0.013
+sdk,shared-open,warm-flow-x128,2,before,0.012,0.014,0.023
+sdk,shared-open,warm-flow-x128,4,after,0.012,0.013,0.013
+sdk,shared-open,warm-flow-x128,4,before,0.014,0.018,0.019
+sdk,shared-open,warm-flow-x128,8,after,0.015,0.017,0.02
+sdk,shared-open,warm-flow-x128,8,before,0.02,0.023,0.023
+sdk,shared-open,warm-flow-x128,16,after,0.023,0.03,0.045
+sdk,shared-open,warm-flow-x128,16,before,0.03,0.035,0.037
+sdk,shared-open,warm-flow-x128,64,after,0.085,0.111,0.157
+sdk,shared-open,warm-flow-x128,64,before,0.099,0.123,0.193
+sdk,shared-open,warm-flow-x128,256,after,0.33,1.27,1.442
+sdk,shared-open,warm-flow-x128,256,before,0.427,0.66,3.803
+sdk,shared-open,warm-flow-x128,1024,after,1.212,1.745,1.811
+sdk,shared-open,warm-flow-x128,1024,before,1.586,2.11,3.253
+sdk,shared-open,warm-flow-x128,4096,after,5.571,7.965,8.359
+sdk,shared-open,warm-flow-x128,4096,before,6.636,8.522,10.739
+sdk,volume-256-side1,sparse-step,0,after,12.3,49.0,135.9
+sdk,volume-256-side1,sparse-step,0,before,103.0,214.8,462.7
+sdk,volume-256-side1,variable-threshold,0,after,6.7,12.3,29.6
+sdk,volume-256-side1,variable-threshold,0,before,53.8,92.8,281.9
+sdk,volume-256-side16,sparse-step,0,after,0.4,0.5,0.8
+sdk,volume-256-side16,sparse-step,0,before,0.5,0.9,0.9
+sdk,volume-256-side16,variable-threshold,0,after,0.2,0.4,0.7
+sdk,volume-256-side16,variable-threshold,0,before,4.3,6.5,11.0
+sdk,weighted-384,build,0,after,5624.5,8493.5,9482.1
+sdk,weighted-384,build,0,before,5818.9,6761.9,7116.3
+sdk,weighted-384,retarget,0,after,5089.1,5800.3,6435.0
+sdk,weighted-384,retarget,0,before,6198.8,9776.9,11319.3
+stream,gates-256,first-begin,0,stream,0.3,0.6,0.7
+stream,gates-256,first-reserve,0,stream,333.9,431.8,506.0
+stream,gates-256,first-slice-2048,0,stream,3.4,6.8,7.7
+stream,gates-256,first-total-after-reserve,0,stream,249.7,306.2,410.1
+stream,gates-256,first-write-16384,0,stream,2.4,4.8,16.0
+stream,gates-2560,first-begin,0,stream,0.9,1.9,2.1
+stream,gates-2560,first-reserve,0,stream,26431.8,33677.6,34375.0
+stream,gates-2560,first-slice-2048,0,stream,5.0,9.4,20.8
+stream,gates-2560,first-total-after-reserve,0,stream,36273.6,43060.2,51026.0
+stream,gates-2560,first-write-16384,0,stream,8.6,12.0,40.5
+stream,imported,first-begin,0,stream,0.9,1.3,1.6
+stream,imported,first-reserve,0,stream,27402.6,37240.7,37470.1
+stream,imported,first-slice-2048,0,stream,4.0,13.4,22.3
+stream,imported,first-total-after-reserve,0,stream,60900.2,78073.1,83509.2
+stream,imported,first-write-16384,0,stream,8.7,11.6,31.5
+stream,open-2560,first-begin,0,stream,0.9,1.5,2.2
+stream,open-2560,first-reserve,0,stream,26256.0,34188.0,37772.2
+stream,open-2560,first-slice-2048,0,stream,3.4,5.6,9.0
+stream,open-2560,first-total-after-reserve,0,stream,16003.1,23868.3,30755.6
+stream,open-2560,first-write-16384,0,stream,8.5,12.1,28.4
+stream,scattered-384,first-begin,0,stream,0.8,1.4,1.9
+stream,scattered-384,first-reserve,0,stream,821.5,1331.4,1832.6
+stream,scattered-384,first-slice-2048,0,stream,8.9,147.4,317.8
+stream,scattered-384,first-total-after-reserve,0,stream,5044.9,6719.8,7424.8
+stream,scattered-384,first-write-16384,0,stream,5.7,8.0,9.6
+stream,weighted-384,first-begin,0,stream,0.8,1.5,1.9
+stream,weighted-384,first-reserve,0,stream,790.2,1267.5,1882.8
+stream,weighted-384,first-slice-2048,0,stream,129.9,217.1,415.3
+stream,weighted-384,first-total-after-reserve,0,stream,6313.0,8471.1,9128.0
+stream,weighted-384,first-write-16384,0,stream,5.5,8.1,14.7

@@ -192,7 +192,305 @@ static void long_routes() {
     std::puts("PASS 64 independent long, weighted, short and blocked queries on 239x127 maps");
 }
 
+// Longer open runs, alternating overlaps and sub-row slices complement the
+// small random tests. Compare every cell with the independent heap oracle.
+static void field_slices() {
+    std::mt19937 rng(247503);
+    int maps=0;
+    uint64_t cells=0;
+    for (trial=0;trial<86;++trial) {
+        const bool diagonal=(trial&1)!=0;
+        const int scenario=(trial/2)%10;
+        const bool terrain=scenario==7 || scenario==8;
+        const uint32_t flags=(diagonal ? 0u : uint32_t(CFX_NAV_FOUR_WAY)) |
+                             (terrain ? uint32_t(CFX_NAV_TERRAIN) : 0u);
+        int w=32+int(rng()%137), h=7+int(rng()%66);
+        if (trial<2) { w=65535; h=1; }
+        if (trial==2 || trial==3) { w=8; h=1024; }
+        if (scenario==6) { w=211; h=99; }
+        const int n=w*h;
+        std::vector<uint8_t> tiles(n,1), encoded(n);
+        for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+            auto& v=tiles[y*w+x];
+            switch (scenario) {
+            case 1: v=uint8_t(y%3 || x==int((y/3)%2 ? w-1 : 0)); break;
+            case 2: v=uint8_t(x%11 || (x+y)%19<2); break;
+            case 3: v=uint8_t((x+y)%2); break;
+            case 4: v=uint8_t((x*3+y*7)%101>5); break;
+            case 5: v=uint8_t(y!=h/2 && x!=w/2); break;
+            case 7: v=uint8_t(rng()%16); break;
+            case 8: v=uint8_t((x+y)%23 ? 15 : 0); break;
+            case 9: v=uint8_t(rng()%100>=12); break;
+            default: break;
+            }
+        }
+        Ids goals={0,0,uint32_t(w-1)};
+        if (scenario==6)
+            for (int y=0;y<h;++y) goals.push_back(uint32_t(y*w+(y*79)%w));
+        for (uint32_t g:goals) tiles[g]=scenario==8 ? 15 : 1;
+        for (int i=0;i<n;++i) encoded[i]=terrain ? tiles[i] : uint8_t(!tiles[i]);
+        auto* nav=cfx_nav_create(w,h,flags,0);
+        CHECK(nav && !cfx_nav_build(nav,encoded.data(),0,goals.data(),uint32_t(goals.size())));
+        CHECK(!cfx_nav_reserve_updates(nav,64,uint32_t(goals.size()+1)));
+        auto check=[&]() {
+            const auto truth=reference(tiles,goals,w,h,diagonal);
+            const auto* next=cfx_nav_next_map(nav);
+            const auto* cost=cfx_nav_cost_map(nav);
+            const auto* code=cfx_nav_direction_map(nav);
+            for (int i=0;i<n;++i) {
+                CHECK(cost[i]==truth.first[i] && next[i]==truth.second[i]);
+                int want=4;
+                if (next[i]!=CFX_NAV_NONE) {
+                    const int k=int(next[i]);
+                    want+=k%w-i%w+3*(k/w-i/w);
+                }
+                CHECK(code[i]==want);
+            }
+            ++maps;
+            cells+=n;
+        };
+        iteration=0;
+        check();
+        for (uint32_t budget:{1u,2u,7u,32u,129u,UINT32_MAX}) {
+            ++iteration;
+            const uint32_t* oldNext=cfx_nav_next_map(nav);
+            const uint32_t* oldCost=cfx_nav_cost_map(nav);
+            const uint8_t* oldDirections=cfx_nav_direction_map(nav);
+            const Ids priorNext(oldNext,oldNext+n), priorCost(oldCost,oldCost+n);
+            const std::vector<uint8_t> priorDir(oldDirections,oldDirections+n);
+            if (budget!=UINT32_MAX) {
+                CHECK(!cfx_nav_begin_update(nav,nullptr,0,goals.data(),uint32_t(goals.size())));
+                const uint32_t skip=scenario==0 ? std::min(2u*uint32_t(n),budget*uint32_t(n)/8) : uint32_t(n)/8;
+                CHECK(cfx_nav_pump(nav,std::max(1u,skip))==CFX_NAV_MORE);
+                cfx_nav_cancel_update(nav);
+                CHECK(cfx_nav_next_map(nav)==oldNext && std::equal(priorNext.begin(),priorNext.end(),oldNext));
+            }
+            std::vector<cfx_nav_edit> edits;
+            if (scenario!=6 && trial>3) {
+                for (int j=0;j<27;++j) {
+                    const uint32_t v=uint32_t(rng()%n);
+                    if (std::find(goals.begin(),goals.end(),v)!=goals.end()) continue;
+                    tiles[v]=tiles[v] ? 0 : uint8_t(terrain ? 15 : 1);
+                    edits.push_back({v,terrain ? uint32_t(tiles[v]) : uint32_t(!tiles[v])});
+                }
+            }
+            CHECK(!cfx_nav_begin_update(nav,edits.data(),uint32_t(edits.size()),goals.data(),uint32_t(goals.size())));
+            int rc;
+            uint64_t calls=0;
+            do {
+                rc=cfx_nav_pump(nav,budget);
+                if (rc==CFX_NAV_MORE) {
+                    const auto j=(calls*193)%uint64_t(n);
+                    CHECK(cfx_nav_next_map(nav)==oldNext && cfx_nav_cost_map(nav)==oldCost);
+                    CHECK(cfx_nav_direction_map(nav)==oldDirections);
+                    CHECK(priorNext[j]==oldNext[j] && priorCost[j]==oldCost[j] && priorDir[j]==oldDirections[j]);
+                }
+                CHECK(++calls<100ull*n+1000);
+            } while (rc==CFX_NAV_MORE);
+            CHECK(rc==CFX_NAV_OK);
+            check();
+        }
+        uint32_t g=uint32_t(n-1);
+        if (!tiles[g]) g=0;
+        goals={g};
+        CHECK(!cfx_nav_retarget(nav,&g,1));
+        check();
+        for (int toggle=0;toggle<2;++toggle) {
+            const uint32_t q=g ? g-1 : 1;
+            tiles[q]=toggle ? 1 : 0;
+            const cfx_nav_edit e={q,terrain ? uint32_t(tiles[q]) : uint32_t(!tiles[q])};
+            CHECK(!cfx_nav_patch(nav,&e,1));
+            check();
+        }
+        cfx_nav_destroy(nav);
+    }
+    std::printf("PASS %d long, fragmented, weighted and sliced maps, %llu cell checks\n",
+                maps,(unsigned long long)cells);
+}
+
+// A retarget may reuse the run topology in otherwise idle repair storage.
+// Exercise both goal representations, map commits and cancellation while the
+// cache is populated, including a transition to and from mixed entry costs.
+static void moving_goals() {
+    constexpr int w=127,h=43,n=w*h;
+    int checked=0;
+    for (trial=0;trial<4;++trial) {
+        const bool terrain=(trial&CFX_NAV_TERRAIN)!=0, diagonal=!(trial&CFX_NAV_FOUR_WAY);
+        const uint8_t tile=terrain ? 15 : 1;
+        std::vector<uint8_t> map(n,tile), encoded(n,terrain ? tile : 0);
+        auto* nav=cfx_nav_create(w,h,uint32_t(trial),0);
+        Ids goals={0};
+        CHECK(nav && !cfx_nav_build(nav,encoded.data(),w,goals.data(),1));
+        CHECK(!cfx_nav_reserve_updates(nav,h,n/16));
+        auto check=[&] {
+            auto truth=reference(map,goals,w,h,diagonal);
+            const auto* next=cfx_nav_next_map(nav);
+            const auto* dir=cfx_nav_direction_map(nav);
+            CHECK(std::equal(truth.first.begin(),truth.first.end(),cfx_nav_cost_map(nav)));
+            CHECK(std::equal(truth.second.begin(),truth.second.end(),next));
+            for (int i=0;i<n;++i) {
+                const int v=next[i]==CFX_NAV_NONE ? i : int(next[i]);
+                CHECK(dir[i]==4+v%w-i%w+3*(v/w-i/w));
+            }
+            ++checked;
+        };
+        for (iteration=0;iteration<9;++iteration) {
+            for (int k=0;k<8;++k) {
+                goals={uint32_t((iteration*19+k*13)%h*w)};
+                if (k==2 || k==5) goals.insert(goals.end(),{n-1,n-1,0});
+                if (k==4) goals.resize(n/16,0);
+                CHECK(!cfx_nav_retarget(nav,goals.data(),uint32_t(goals.size())));
+                check();
+            }
+            std::vector<cfx_nav_edit> edits;
+            for (int y=0;y<h;++y) if (y!=(iteration*7)%h) {
+                const uint32_t v=uint32_t(w*y+7+iteration*8);
+                const uint32_t value=terrain ? (iteration==5 ? 3u : 0u) : 1u;
+                edits.push_back({v,value});
+            }
+            const auto count=uint32_t(edits.size());
+            CHECK(!cfx_nav_begin_update(nav,edits.data(),count,nullptr,0));
+            CHECK(cfx_nav_pump(nav,n/4)==CFX_NAV_MORE);
+            cfx_nav_cancel_update(nav);
+            check();
+            if (iteration%2) {
+                CHECK(!cfx_nav_patch(nav,edits.data(),count));
+            } else {
+                CHECK(!cfx_nav_begin_update(nav,edits.data(),count,nullptr,0));
+                int rc;
+                do { rc=cfx_nav_pump(nav,37); } while (rc==CFX_NAV_MORE);
+                CHECK(rc==CFX_NAV_OK);
+            }
+            for (auto e:edits) map[e.cell]=terrain ? uint8_t(e.value) : 0;
+            check();
+            if (iteration==5 && terrain) {
+                for (auto& e:edits) { e.value=tile; map[e.cell]=tile; }
+                CHECK(!cfx_nav_patch(nav,edits.data(),count));
+                check();
+            }
+        }
+        cfx_nav_destroy(nav);
+    }
+    std::printf("PASS %d retarget, edit, cancelled update and commit states\n",checked);
+}
+
+static void streamed_builds() {
+    constexpr uint32_t w=81,h=39,n=w*h;
+    uint32_t g=n-1, invalid=n;
+    uint8_t byte=1;
+    CHECK(cfx_nav_begin_build(nullptr,&g,1)==CFX_NAV_INVALID);
+    CHECK(cfx_nav_write_tiles(nullptr,0,&byte,1)==CFX_NAV_INVALID);
+    for (auto mode:{0u,uint32_t(CFX_NAV_QUERY_ONLY)}) {
+        auto* off=cfx_nav_create(w,h,mode,mode ? 0u : 4u);
+        CHECK(off && cfx_nav_begin_build(off,&g,1)==CFX_NAV_NOT_READY);
+        CHECK(cfx_nav_reserve_updates(off,0,1)==CFX_NAV_NOT_READY);
+        cfx_nav_destroy(off);
+    }
+    for (trial=0;trial<4;++trial) {
+        const bool terrain=(trial&CFX_NAV_TERRAIN)!=0;
+        auto* nav=cfx_nav_create(w,h,trial,0);
+        auto* q=cfx_nav_query_create(n);
+        CHECK(nav && q);
+        CHECK(!cfx_nav_reserve_updates(nav,4,2));
+        CHECK(!cfx_nav_cost_map(nav) && !cfx_nav_next_map(nav) && !cfx_nav_direction_map(nav));
+        CHECK(cfx_nav_next(nav,0)==CFX_NAV_NONE);
+        CHECK(cfx_nav_query_begin(nav,q,0,g)==CFX_NAV_NOT_READY);
+        CHECK(cfx_nav_patch(nav,nullptr,0)==CFX_NAV_NOT_READY);
+        CHECK(cfx_nav_begin_build(nav,nullptr,1)==CFX_NAV_INVALID);
+        CHECK(cfx_nav_begin_build(nav,&g,0)==CFX_NAV_INVALID);
+        CHECK(cfx_nav_begin_build(nav,&invalid,1)==CFX_NAV_INVALID);
+        CHECK(cfx_nav_begin_build(nav,&g,n+1)==CFX_NAV_INVALID);
+        CHECK(cfx_nav_write_tiles(nav,0,&byte,1)==CFX_NAV_NOT_READY);
+        cfx_nav_metrics metrics{};
+        std::vector<uint8_t> tiles(n), map(n), scratch(n);
+        for (iteration=0;iteration<5;++iteration) {
+            for (uint32_t v=0;v<n;++v) {
+                const bool wall=v && v!=g && (v*13u+v/w)%uint32_t(8+iteration)==0;
+                map[v]=wall ? 0 : uint8_t(terrain && iteration%2 ? 1+v%15 : 1);
+                tiles[v]=terrain ? map[v] : uint8_t(wall ? 255 : 0);
+            }
+            const auto* old=cfx_nav_next_map(nav);
+            Ids previous;
+            if (old) {
+                previous.assign(old,old+n);
+                CHECK(!cfx_nav_query_begin(nav,q,0,g));
+            }
+            auto stable=[&] {
+                CHECK(old==cfx_nav_next_map(nav));
+                if (old) {
+                    CHECK(std::equal(previous.begin(),previous.end(),old));
+                    CHECK(!cfx_nav_stats(nav,&metrics) && metrics.version==uint32_t(iteration));
+                } else {
+                    CHECK(cfx_nav_stats(nav,&metrics)==CFX_NAV_NOT_READY);
+                    CHECK(cfx_nav_next(nav,g)==CFX_NAV_NONE);
+                }
+            };
+            for (int attempt=0;attempt<4;++attempt) {
+                uint32_t goal=g;
+                CHECK(!cfx_nav_begin_build(nav,&goal,1));
+                goal=0; // the goal list must already have been copied
+                CHECK(cfx_nav_pump(nav,1)==CFX_NAV_NOT_READY);
+                CHECK(cfx_nav_begin_update(nav,nullptr,0,&goal,1)==CFX_NAV_BUSY);
+                CHECK(cfx_nav_begin_build(nav,&g,1)==CFX_NAV_BUSY);
+                CHECK(cfx_nav_build(nav,tiles.data(),0,&g,1)==CFX_NAV_BUSY);
+                CHECK(cfx_nav_write_tiles(nav,0,nullptr,1)==CFX_NAV_INVALID);
+                CHECK(cfx_nav_write_tiles(nav,0,&byte,0)==CFX_NAV_INVALID);
+                CHECK(cfx_nav_write_tiles(nav,1,&byte,1)==CFX_NAV_INVALID);
+                CHECK(cfx_nav_write_tiles(nav,0,&byte,UINT32_MAX)==CFX_NAV_INVALID);
+                for (uint32_t first=0;first<n;) {
+                    const uint32_t count=std::min(n-first,uint32_t(1+first%211));
+                    std::copy_n(tiles.data()+first,count,scratch.data());
+                    if (terrain) {
+                        scratch[count-1]=16;
+                        CHECK(cfx_nav_write_tiles(nav,first,scratch.data(),count)==CFX_NAV_INVALID);
+                        scratch[count-1]=tiles[first+count-1];
+                    }
+                    if (attempt==1 && first+count==n) scratch[count-1]=terrain ? 0 : 1;
+                    CHECK(!cfx_nav_write_tiles(nav,first,scratch.data(),count));
+                    std::fill_n(scratch.data(),count,255);
+                    first+=count;
+                    if (first<n) {
+                        CHECK(cfx_nav_pump(nav,UINT32_MAX)==CFX_NAV_NOT_READY);
+                        CHECK(cfx_nav_write_tiles(nav,first-1,&byte,1)==CFX_NAV_INVALID);
+                    }
+                    if (!attempt && first>n/2) break;
+                }
+                stable();
+                if (!attempt) cfx_nav_cancel_update(nav);
+                else if (attempt==1) CHECK(cfx_nav_pump(nav,UINT32_MAX)==CFX_NAV_INVALID);
+                else if (attempt==2) {
+                    CHECK(cfx_nav_pump(nav,2)==CFX_NAV_MORE);
+                    cfx_nav_cancel_update(nav);
+                } else {
+                    CHECK(cfx_nav_write_tiles(nav,n,&byte,1)==CFX_NAV_NOT_READY);
+                    int rc;
+                    do {
+                        rc=cfx_nav_pump(nav,63);
+                        if (rc==CFX_NAV_MORE) stable();
+                    } while (rc==CFX_NAV_MORE);
+                    CHECK(rc==CFX_NAV_OK);
+                    break;
+                }
+                stable();
+                CHECK(cfx_nav_write_tiles(nav,0,&byte,1)==CFX_NAV_NOT_READY);
+                CHECK(cfx_nav_pump(nav,1)==CFX_NAV_NOT_READY);
+            }
+            if (old) CHECK(cfx_nav_query_pump(nav,q,1)==CFX_NAV_STALE);
+            const auto expected=reference(map,{g},w,h,!(trial&CFX_NAV_FOUR_WAY));
+            CHECK(std::equal(expected.first.begin(),expected.first.end(),cfx_nav_cost_map(nav)));
+            CHECK(std::equal(expected.second.begin(),expected.second.end(),cfx_nav_next_map(nav)));
+            CHECK(!cfx_nav_stats(nav,&metrics) && metrics.version==uint32_t(iteration+1));
+        }
+        cfx_nav_query_destroy(q);
+        cfx_nav_destroy(nav);
+    }
+    std::puts("PASS streamed builds, invalid chunks, retries, partial maps and rollback");
+}
+
 int main() {
+    streamed_builds();
+    moving_goals();
+    field_slices();
     long_routes();
     CHECK(!cfx_nav_create(0,3,0,0) && !cfx_nav_create(65535,65535,0,0));
     CHECK(!cfx_nav_create(10,10,8,0) && !cfx_nav_create(10,3,0,65));

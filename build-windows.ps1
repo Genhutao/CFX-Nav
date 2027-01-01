@@ -32,8 +32,10 @@ try {
     }
     & $cxx @common -mavx2 poc_fluid/audit_base64.cpp -o poc_fluid/build/audit_base64.exe
     if ($LASTEXITCODE) { throw 'Base64 audit build failed' }
-    & $cxx @common -march=x86-64-v3 -fopenmp -Ipathfinder/native pathfinder/native/tests/audit_agents.cpp pathfinder/native/cfx_extents.cpp -o pathfinder/native/build/audit_agents.exe
-    if ($LASTEXITCODE) { throw 'Actor audit build failed' }
+    foreach ($target in 'audit_agents','audit_flow') {
+        & $cxx @common -march=x86-64-v3 -fopenmp -Ipathfinder/native "pathfinder/native/tests/$target.cpp" pathfinder/native/cfx_extents.cpp -o "pathfinder/native/build/$target.exe"
+        if ($LASTEXITCODE) { throw "$target build failed" }
+    }
     $link = '-linkmode external -extldflags -static'
     go -C pathfinder/native test -trimpath -ldflags $link -count=1 .
     if ($LASTEXITCODE) { throw 'Native Go tests failed' }
@@ -44,6 +46,8 @@ try {
         if ($LASTEXITCODE) { throw 'Actor verification failed' }
         & .\pathfinder\native\build\audit_agents.exe --stress
         if ($LASTEXITCODE) { throw 'Actor thread or multi-instance verification failed' }
+        & .\pathfinder\native\build\audit_flow.exe --stress
+        if ($LASTEXITCODE) { throw 'Flow field verification failed' }
         & .\poc_fluid\build\audit_base64.exe
         if ($LASTEXITCODE) { throw 'Base64 verification failed' }
         & .\poc_fluid\build\audit_fluid.exe --ultra

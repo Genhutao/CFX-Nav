@@ -1,0 +1,87 @@
+--- audit_web_runtime.py --benchmark ---
+PASS default ultra600x snapshot
+BENCH server fine tick P50/P95/P99 5494.5/7956.0/11940.9 us
+BENCH server fine sample P50/P95/P99 2559.4/5019.1/8252.4 us
+BENCH server fine encode + metadata P50/P95/P99 171.4/303.8/756.3 us
+BENCH server fine tick + packet P50/P95/P99 8260.6/12237.3/16373.7 us
+BENCH ultra600x loopback SSE: 162 frames in 3.023s, 53.59 frames/s, 53.59 steps/s, 83.63 MB/s, receive interval P50 17.19 ms, P95 32.71 ms
+PASS paused idle, reconnect, reset and two-client map switch
+Tick rates: 1x 59.6/s, 0.25x 15.3/s
+PASS unsupported modes, speed and paused clear
+PASS injection, wall occupancy, mass conservation and stalled peer
+PASS live clear, empty reconnect and single-unit reinjection
+PASS isolated runtime audit
+
+--- audit_web_runtime.py --benchmark --volume ---
+PASS default ultra600x snapshot
+BENCH server volume tick P50/P95/P99 26.3/116.7/524.8 us
+BENCH server volume sample P50/P95/P99 282.9/496.2/1102.7 us
+BENCH server volume encode + metadata P50/P95/P99 167.6/322.4/2831.8 us
+BENCH server volume tick + packet P50/P95/P99 501.6/1015.8/3903.0 us
+BENCH ultra600x loopback SSE: 180 frames in 3.003s, 59.93 frames/s, 59.93 steps/s, 93.53 MB/s, receive interval P50 15.54 ms, P95 30.46 ms
+PASS volume ultra600x occupied brush, erase, clear, inject
+PASS volume mega30x occupied brush, erase, clear, inject
+PASS paused idle, reconnect, reset and two-client map switch
+Tick rates: 1x 59.5/s, 0.25x 14.9/s
+PASS unsupported modes, speed and paused clear
+PASS injection, wall occupancy, mass conservation and stalled peer
+PASS live clear, empty reconnect and single-unit reinjection
+PASS isolated runtime audit
+
+--- audit_regions.py --benchmark ---
+BENCH server volume tick P50/P95/P99 25.7/127.0/412.7 us
+BENCH server volume sample P50/P95/P99 46.8/197.6/526.3 us
+BENCH server volume encode + metadata P50/P95/P99 32.5/113.7/221.0 us
+BENCH server volume tick + packet P50/P95/P99 117.9/384.3/728.9 us
+BENCH ultra600x loopback SSE: 181 frames in 3.015s, 60.04 frames/s, 60.04 steps/s, 2.33 MB/s, receive interval P50 15.61 ms, P95 30.78 ms
+PASS 130,000 coordinates identical after skipped frames and a paused late join
+PASS identical full and packed SSE after edits, clear, injection, fallback, dense cells, reconnect
+
+--- audit_browser.py --ultra --volume ---
+PASS Chromium regions1 decoding matches full SSE byte for byte
+PASS Chromium rejected truncated coordinates and corridors
+BENCH ultra600x Chromium: 52.04 point-canvas updates/s, 59.01 steps/s, 60.01 animation callbacks/s
+PASS fluid: controls, pause, empty canvas, +500, scene, reload, resume, no JS errors
+PASS native: controls, pause, empty canvas, +500, scene, reload, resume, no JS errors
+
+--- audit_volume poc_fluid/reference ---
+mega30x fine, build 12.91 ms
+  tick                n=128 P50/P95/P99 186.1/233.8/272.2 us
+  preview             n=128 P50/P95/P99 243.3/354.8/474.0 us
+  tick + preview      n=128 P50/P95/P99 430.0/596.9/697.1 us
+mega30x volume, side=12 regions=1728, build 9.11 ms
+  tick                n=512 P50/P95/P99 2.7/3.4/4.4 us
+  preview             n=512 P50/P95/P99 27.4/34.3/43.3 us
+  tick + preview      n=512 P50/P95/P99 30.1/37.9/47.2 us
+  22 checkpoints to 10000 ticks, final arrivals fine 64.6574% volume 63.6970%
+  Max gaps: arrival 1.5880 pp, one of 16 tiles 3.3558 pp, TV including goal 6.1729%, mean cost 13.10
+  Dense late-state timing
+  tick                n=256 P50/P95/P99 4.0/4.5/4.9 us
+  preview             n=256 P50/P95/P99 27.8/29.9/41.2 us
+  tick + preview      n=256 P50/P95/P99 31.8/34.2/47.2 us
+PASS mega30x map, goals, exact route costs, initial density, conservation and samples
+ultra600x fine, build 186.27 ms
+  tick                n=128 P50/P95/P99 3288.9/3605.2/4016.0 us
+  preview             n=128 P50/P95/P99 1473.1/1628.5/1688.4 us
+  tick + preview      n=128 P50/P95/P99 4770.6/5085.5/5573.7 us
+ultra600x volume, side=32 regions=6433, build 167.64 ms
+  tick                n=512 P50/P95/P99 14.9/20.1/28.3 us
+  preview             n=512 P50/P95/P99 97.2/122.3/172.5 us
+  tick + preview      n=512 P50/P95/P99 111.9/145.6/197.4 us
+  102 checkpoints to 50000 ticks, final arrivals fine 20.1227% volume 21.9048%
+  Max gaps: arrival 1.7820 pp, one of 16 tiles 7.3778 pp, TV including goal 18.3989%, mean cost 63.95
+  Dense late-state timing
+  tick                n=256 P50/P95/P99 15.1/18.1/19.8 us
+  preview             n=256 P50/P95/P99 127.9/160.6/233.9 us
+  tick + preview      n=256 P50/P95/P99 142.8/180.2/249.1 us
+PASS ultra600x map, goals, exact route costs, initial density, conservation and samples
+
+--- audit_volume --loads ---
+mega30x load=12500 changes=0 door=-1, final fine=90.5001% volume=91.3659%, maximum arrival=1.9830 pp tile=3.9792 pp TV=8.8603%
+mega30x load=200000 changes=0 door=-1, final fine=37.7884% volume=36.2345%, maximum arrival=1.7152 pp tile=4.0636 pp TV=9.7839%
+mega30x load=50000 changes=1 door=93600, final fine=46.7623% volume=44.6549%, maximum arrival=2.1074 pp tile=2.8865 pp TV=6.2781%
+Additional loads not used for parameter selection
+mega30x load=25000 changes=0 door=-1, final fine=81.3381% volume=80.1511%, maximum arrival=1.5342 pp tile=3.8650 pp TV=6.4087%
+mega30x load=100000 changes=0 door=-1, final fine=51.1567% volume=47.8589%, maximum arrival=3.2977 pp tile=4.1589 pp TV=5.6101%
+mega30x load=37500 changes=1 door=93600, final fine=50.8775% volume=49.5652%, maximum arrival=1.5939 pp tile=3.0098 pp TV=6.8030%
+PASS variable-load wall, injection, nonnegative density and conservation checks

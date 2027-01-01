@@ -66,10 +66,19 @@ export class NavGrid {
     retarget(goals) {
         this._check(this.m._cfx_nav_retarget(this.handle, this._ids(goals), goals.length));
     }
-    reserveUpdates(edits, goals) {
+    reserveUpdates(edits, goals, chunkBytes = 0) {
         this._reserve(1, 8 * u32(edits));
         this._reserve(3, 4 * u32(goals));
+        this._reserve(0, u32(chunkBytes));
         this._check(this.m._cfx_nav_reserve_updates(this.handle, edits, goals));
+    }
+    beginBuild(goals) {
+        this._check(this.m._cfx_nav_begin_build(this.handle, this._ids(goals, 3), goals.length));
+    }
+    writeTiles(first, tiles) {
+        const data = this._reserve(0, typed(tiles, Uint8Array).byteLength);
+        this.m.HEAPU8.set(tiles, data);
+        this._check(this.m._cfx_nav_write_tiles(this.handle, u32(first), data, tiles.length));
     }
     beginUpdate(pairs, goals = null) {
         if (pairs && pairs.length % 2) throw new RangeError("edits must be cell, value pairs");

@@ -102,6 +102,100 @@ void reservations() {
     cfx_nav_destroy(grid);
 }
 
+// Reopen and obstruct a long trunk, force the highly fragmented fallback
+// and move the target, all while the process allocator rejects new requests.
+void in_place_fields() {
+    constexpr uint32_t width=256,height=48,count=width*height;
+    std::vector<uint8_t> tiles(count);
+    std::vector<cfx_nav_edit> fragmented;
+    for (uint32_t i=1;i+1<count;i+=2) fragmented.push_back({i,1});
+    const uint32_t goals[]={0,count-1};
+    auto* grid=cfx_nav_create(width,height,0,0);
+    CHECK(grid && !cfx_nav_build(grid,tiles.data(),0,goals,1));
+    CHECK(!cfx_nav_reserve_updates(grid,uint32_t(fragmented.size()),2));
+    const auto before=calls;
+    allowance=0;
+    for (int iteration=0;iteration<3;++iteration) {
+        cfx_nav_edit gate={1,1};
+        CHECK(!cfx_nav_patch(grid,&gate,1));
+        CHECK(cfx_nav_next(grid,1)==CFX_NAV_NONE);
+        gate.value=0;
+        CHECK(!cfx_nav_patch(grid,&gate,1));
+        CHECK(cfx_nav_next(grid,1)==0);
+        CHECK(!cfx_nav_retarget(grid,goals+1,1));
+        CHECK(cfx_nav_next(grid,goals[1])==goals[1]);
+        CHECK(!cfx_nav_retarget(grid,goals,1));
+    }
+    for (uint32_t editValue:{1u,0u}) {
+        for (auto& e:fragmented) e.value=editValue;
+        CHECK(!cfx_nav_begin_update(grid,fragmented.data(),uint32_t(fragmented.size()),goals,2));
+        int rc;
+        do {rc=cfx_nav_pump(grid,47);} while (rc==CFX_NAV_MORE);
+        CHECK(rc==CFX_NAV_OK && !cfx_nav_retarget(grid,goals,1));
+        CHECK((cfx_nav_next(grid,1)==CFX_NAV_NONE)==bool(editValue));
+    }
+    CHECK(calls==before);
+    // Growing the goal list may fail. No field, revision or query changes.
+    const uint32_t more[]={0,1,2,3,4,5,6,7};
+    const auto* prior=cfx_nav_cost_map(grid);
+    const auto previous=prior[count-1];
+    cfx_nav_metrics stats{}, preserved{};
+    CHECK(!cfx_nav_stats(grid,&stats));
+    CHECK(cfx_nav_retarget(grid,more,8)==CFX_NAV_NOMEM);
+    CHECK(cfx_nav_cost_map(grid)==prior && prior[count-1]==previous);
+    CHECK(!cfx_nav_stats(grid,&preserved) && stats.version==preserved.version);
+    CHECK(cfx_nav_next(grid,0)==0);
+    CHECK(!cfx_nav_begin_update(grid,nullptr,0,goals,1));
+    CHECK(!cfx_nav_pump(grid,UINT32_MAX) && cfx_nav_next(grid,0)==0);
+    allowance=-1;
+    cfx_nav_destroy(grid);
+}
+
+void streamed_storage() {
+    std::array<uint8_t,n> tiles{};
+    const uint32_t goals[]={0,n-1};
+    int failures=0;
+    for (;failures<64;++failures) {
+        auto* grid=cfx_nav_create(w,h,0,0);
+        CHECK(grid);
+        allowance=failures;
+        int rc=cfx_nav_begin_build(grid,goals,2);
+        allowance=-1;
+        CHECK(cfx_nav_next(grid,0)==CFX_NAV_NONE && !cfx_nav_cost_map(grid));
+        cfx_nav_metrics stats{};
+        CHECK(cfx_nav_stats(grid,&stats)==CFX_NAV_NOT_READY);
+        if (rc==CFX_NAV_OK) { cfx_nav_destroy(grid); break; }
+        CHECK(rc==CFX_NAV_NOMEM);
+        CHECK(cfx_nav_write_tiles(grid,0,tiles.data(),n)==CFX_NAV_NOT_READY);
+        CHECK(!cfx_nav_build(grid,tiles.data(),0,goals,2));
+        CHECK(cfx_nav_next(grid,0)==0);
+        cfx_nav_destroy(grid);
+    }
+    CHECK(failures>0 && failures<64);
+    auto* grid=cfx_nav_create(w,h,0,0);
+    CHECK(grid && !cfx_nav_reserve_updates(grid,1,2));
+    const auto before=calls;
+    allowance=0;
+    for (int j=0;j<4;++j) {
+        CHECK(!cfx_nav_begin_build(grid,goals,2));
+        for (uint32_t i=0;i<n;i+=w) CHECK(!cfx_nav_write_tiles(grid,i,tiles.data()+i,w));
+        int rc;
+        do { rc=cfx_nav_pump(grid,29); } while (rc==CFX_NAV_MORE);
+        CHECK(!rc);
+        cfx_nav_edit e={1,1};
+        CHECK(!cfx_nav_begin_update(grid,&e,1,nullptr,0));
+        CHECK(!cfx_nav_pump(grid,UINT32_MAX));
+        CHECK(cfx_nav_next(grid,1)==CFX_NAV_NONE);
+        e.value=0;
+        CHECK(!cfx_nav_patch(grid,&e,1) && cfx_nav_next(grid,1)==0);
+        CHECK(!cfx_nav_retarget(grid,goals+1,1));
+    }
+    allowance=-1;
+    CHECK(calls==before);
+    cfx_nav_destroy(grid);
+    std::printf("PASS %d first-load allocation failures, no allocations in reserved uploads\n",failures);
+}
+
 // Fail each successive allocation through a complete transactional edit.
 void failures() {
     uint8_t map[45]={};
@@ -131,6 +225,8 @@ void failures() {
 }
 }
 int main() {
+    streamed_storage();
+    in_place_fields();
     reservations();
     failures();
     std::array<uint64_t,4> expected{},results{};

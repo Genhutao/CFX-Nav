@@ -22,8 +22,12 @@ try {
     try { click.queryResult(short); } catch (e) { stale = e.code === STALE; }
     check(stale);
     check(click.findPath(0, 650).length === 0 && click.stats().version === 2);
-    grid.build(tiles, goals, 0);
-    grid.reserveUpdates(2, 2);
+    grid.reserveUpdates(2, 2, 512);
+    grid.beginBuild(goals);
+    for (let first = 0; first < tiles.length; first += 512)
+        grid.writeTiles(first, tiles.subarray(first, first + 512));
+    while (!grid.pump(128)) check(grid.next(0) === NONE);
+    check(grid.stats().version === 1);
     grid.beginUpdate(new Uint32Array([30, 1]));
     let calls = 0;
     while (!grid.pump(128)) {

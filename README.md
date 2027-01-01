@@ -2,7 +2,11 @@
 
 CFX-Nav 是一个独立的 C++17 网格算法库，公开 C99 接口。可以在游戏进程中直接使用，无需启动服务。多名角色共享目标时复用最短路表，单个角色前往任意位置时使用独立寻路。两个可选演示服务共用 HTTP/SSE 网页。
 
-[游戏接入](sdk/README.md) · [C 接口](sdk/include/cfx_nav.h) · [性能与误差](docs/CFX_NAV_CPU_RESULTS.md) · [HTTP/SSE 协议](docs/HTTP_SSE.md) · [下载发布包](https://github.com/Genhutao/CFX-Nav/releases/latest) · [MIT 许可证](LICENSE)
+[游戏接入](sdk/README.md) · [C 接口](sdk/include/cfx_nav.h) · [流场实测](docs/FLOW.md) · [HTTP/SSE 协议](docs/HTTP_SSE.md) · [已发布版本](https://github.com/Genhutao/CFX-Nav/releases/latest) · [MIT 许可证](LICENSE)
+
+主分支 SDK 1.1.0 支持分块上传、首次分帧建图和运行中整图切换。已有 1.0.0 发布包可继续使用原接口。使用新接口时，请从主分支重建对应库和绑定。
+
+在 i5-12400F 上，256 × 144 门墙图的 64 个角色共用目标时，建场加整批查询的中位数为 390.1 微秒。开阔地上相同人数的独立 A* 更快。2560 × 1440 实测图首次同步建场为 65.7 毫秒，分帧求解每 2,048 个工作单位的中位数为 4.0 微秒。详情见[同图测试、适用范围与误差](docs/FLOW.md)。
 
 CFX-Nav 采用 [MIT 许可证](LICENSE)，可以用于商业游戏和闭源项目。分发软件副本或实质部分时，请一并保留版权声明和许可声明。第三方组件沿用各自的许可证。
 
@@ -70,6 +74,8 @@ cmake --install out/nav --prefix out/install --config Release
 # 单独跑各项检查
 .\pathfinder\native\build\audit_agents.exe
 .\pathfinder\native\build\audit_agents.exe --stress
+.\pathfinder\native\build\audit_flow.exe --stress
+.\pathfinder\native\build\audit_flow.exe --modes
 .\poc_fluid\build\audit_base64.exe
 .\poc_fluid\build\audit_volume.exe poc_fluid/reference
 .\poc_fluid\build\audit_volume.exe --loads
@@ -78,8 +84,11 @@ cmake --install out/nav --prefix out/install --config Release
 python -B poc_fluid/audit_web_runtime.py --benchmark
 python -B poc_fluid/audit_web_runtime.py --benchmark --volume
 python -B poc_fluid/audit_regions.py --benchmark
-# 使用演示地图测试独立游戏算法库，需要 SDK 的 bench_jobs
-python -B poc_fluid/audit_game_jobs.py
+# 用实测地图检查百万槽位和建场延迟。导出文件名需尚未使用。
+python -B poc_fluid/audit_game_jobs.py --export out/ultra.map
+.\sdk\build\shared\bench_flow.exe --full --map out/ultra.map
+.\sdk\build\shared\bench_flow.exe --full --stream --map out/ultra.map
+.\sdk\build\shared\bench_jobs.exe --layouts out/ultra.map
 # 浏览器检查另需 Python Playwright 与 Chromium、Chrome 或 Edge
 python -B poc_fluid/audit_browser.py --fluid poc_fluid/build/fluid_serve.exe --native pathfinder/native/build/cfx-nav.exe --threads 6 --ultra --screenshots poc_fluid/build/screens
 python -B poc_fluid/audit_browser.py --fluid poc_fluid/build/fluid_serve.exe --threads 6 --ultra --volume
@@ -97,7 +106,7 @@ python -B tools/measure_cpu.py --summarize docs/cpu
 python -B tools/package_cpu.py --tag local-01 --verify
 ```
 
-打包脚本使用已生成的二进制文件，需先备齐 MinGW、MSVC、C#、Rust 和 WebAssembly 产物以及 `docs/cpu` 中的测试记录。它分别生成独立算法包和完整 Windows 包，检查清单中各文件的 SHA-256。加上 `--verify` 会将两个包解压到临时目录，运行示例和回归，另需 Node.js。请为每次发布选择新的标签。
+打包脚本使用已生成的二进制文件，需先备齐 MinGW、MSVC、C#、Rust 和 WebAssembly 产物以及 `docs/cpu` 和 `docs/flow` 中的测试记录。它分别生成独立算法包和完整 Windows 包，检查清单中各文件的 SHA-256。加上 `--verify` 会将两个包解压到临时目录，运行示例和回归，另需 Node.js。请为每次发布选择新的标签。
 
 ## Linux 源码构建
 

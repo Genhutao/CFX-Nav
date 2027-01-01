@@ -61,6 +61,39 @@ void timing(const char* label,std::vector<double> values) {
   std::printf("  %-19s n=%zu P50/P95/P99 %.1f/%.1f/%.1f us\n",
               label,values.size(),q(50),q(95),q(99));
 }
+// Compare independent raw snapshots with the shared raw + compact path.
+// Decode the snapshot with only its immutable dictionary, even at late
+// checkpoints when crowded subcell runs account for most of the points.
+void checkSnapshotEncoding(const cfx_cpu::MassGrid& grid) {
+  constexpr uint32_t cap=130000;
+  std::vector<MatPoint> raw(cap),mixed(cap),extra(cap);
+  std::vector<int32_t> runs(grid.regions());
+  const uint32_t n=grid.sample(raw.data(),cap);
+  uint32_t literals=0;
+  require(n==grid.sampleRuns(runs.data(),extra.data(),cap,literals,mixed.data()),
+          "mixed sample count mismatch");
+  require(!std::memcmp(raw.data(),mixed.data(),n*sizeof(MatPoint)),"mixed raw sample mismatch");
+  const auto& dict=grid.sampleDictionary();
+  uint32_t written=0,offset=0;
+  for (uint32_t i=0;i<grid.regions();++i) {
+    const uint32_t count=uint32_t(std::abs(runs[i]));
+    if (!count) continue;
+    require(written+count<=n,"invalid compact run length");
+    const void* source=nullptr;
+    if (runs[i]<0) {
+      require(offset+count<=literals,"invalid compact literal length");
+      source=extra.data()+offset;
+      offset+=count;
+    } else {
+      const auto end=i+1<grid.regions() ? grid.sampleOffset(i+1) : dict.size();
+      require(grid.sampleOffset(i)+count<=end,"invalid compact dictionary range");
+      source=dict.data()+grid.sampleOffset(i);
+    }
+    require(!std::memcmp(raw.data()+written,source,count*sizeof(MatPoint)),"compact sample mismatch");
+    written+=count;
+  }
+  require(written==n && offset==literals,"incomplete compact snapshot");
+}
 void bench(FluidField& f,int ticks) {
   std::vector<MatPoint> points;
   std::vector<double> steps,samples,frames;
@@ -157,7 +190,9 @@ void verify(const std::string& name,const std::filesystem::path& root) {
   std::printf("%s volume, side=%d regions=%u, build %.2f ms\n",name.c_str(),f.volumes->side(),
               f.volumes->regions(),micros(a,b)/1000.);
   bench(f,512);
+  checkSnapshotEncoding(*f.volumes);
   f.volumes->clear(); f.arrived=f.spawned=0;
+  checkSnapshotEncoding(*f.volumes);
   require(f.inject(mass),"reset failed");
   std::ifstream in(root/(name+".csv"));
   require(bool(in),"missing reference CSV");
@@ -201,6 +236,7 @@ void verify(const std::string& name,const std::filesystem::path& root) {
   require(peakArrival<=5.,"volume arrival curve deviates by more than five percentage points");
   std::puts("  Dense late-state timing");
   bench(f,256);
+  checkSnapshotEncoding(*f.volumes);
   std::printf("PASS %s map, goals, exact route costs, initial density, conservation and samples\n",name.c_str());
 }
 }

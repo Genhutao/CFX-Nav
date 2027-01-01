@@ -1,0 +1,18 @@
+map SHA256 5a4143e3ad2f41601f04bf3ab250cacb3af4f9a84ba1c860408b9a8d01e27869
+field gates-256 initial=9984573b7a8e11e0 alternate=ea946a4db3771d43 edited=a6b6911dacf528ab
+field scattered-384 initial=cff57905b4815961 alternate=404f8576471d66a0
+field weighted-384 initial=a17ddeef9446a2ce alternate=5565e20d3079590e
+field gates-2560 initial=4dbfa487c4cd7aa4 alternate=c7dd02945bc6e8ff edited=5b1640067f7efb91
+field open-2560 initial=36624e4c3c843861 alternate=23199d3b70ffb764
+field imported initial=8298909a214b884b alternate=913b9c92ea027015
+density volume-256-side1 final=3dcfa13287526696
+density volume-256-side16 final=2b71f870b47a85ef
+PASS heap, topology, painted walls, random rectangles, digest=6891019813408502139
+rooms2k actors=2000 arrived=47 lost=0 field=9042995912679233324 traces=5723340387222452366
+maze2k actors=2000 arrived=53 lost=0 field=8833906837183483929 traces=12039138849950538416
+open2k actors=2000 arrived=54 lost=0 field=3483108073497388380 traces=3337119871089951354
+extreme2k actors=2000 arrived=13 lost=0 field=2150031659809967702 traces=8141160821645601224
+oppose2k actors=2000 arrived=0 lost=0 field=7820930939543175349 traces=17713023596315929810
+cross2k actors=2000 arrived=0 lost=0 field=15321628643799254420 traces=2538940599836243311
+mega30x actors=50000 arrived=0 lost=0 field=15298514369971121419 traces=8471122377721983309
+ultra600x actors=50000 arrived=0 lost=0 field=13362400367663954928 traces=12293799759147415894

@@ -25,7 +25,13 @@ class Game {
                 throw new Exception("Query-only patch missing");
         }
         using (var routes = new NavGrid(64,32)) {
-            routes.Build(new byte[2048],new uint[]{63});
+            routes.ReserveUpdates(1,1);
+            routes.BeginBuild(new uint[]{63});
+            var chunk = new byte[512];
+            for (uint first=0;first<2048;first+=512) routes.WriteTiles(first,chunk);
+            while (!routes.Pump(256)) {
+                if (routes.Next(0)!=NavGrid.None) throw new Exception("Incomplete first map exposed");
+            }
             var cells = new uint[]{0,64,1024};
             var codes = new byte[cells.Length];
             routes.DirectionCodes(cells,codes);
@@ -34,7 +40,6 @@ class Game {
             cells[1] = NavGrid.None;
             routes.UpdateCodes(new NavMove[]{new NavMove(1,cells[1])},codes);
             if (codes[0] != original || codes[1] != 4) throw new Exception("Wrong slot update");
-            routes.ReserveUpdates(1,1);
             routes.BeginUpdate(new NavEdit[]{new NavEdit(30,1)});
             while (!routes.Pump(256)) {
                 if (routes.Next(30) == NavGrid.None) throw new Exception("Partial map exposed");

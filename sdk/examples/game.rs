@@ -18,10 +18,23 @@ fn main() -> Result<(), i32> {
     }])?;
     assert_eq!(query.pump(&click, 1), Err(STALE));
     assert_eq!(query.find_path(&click, 0, 650, &mut []), Ok((0, NONE)));
-    let mut grid = Grid::new(64, 32, 0, &[0; 2048], &[63, 2047])?;
+    let mut grid = Grid::for_loading(64, 32, 0, 1, 2)?;
+    grid.begin_build(&[63, 2047])?;
+    for first in (0..2048).step_by(512) {
+        grid.write_tiles(first, &[0; 512])?;
+    }
+    while !grid.pump(128)? {
+        assert!(grid.costs().is_empty());
+    }
     let mut actors = [0, 64, 1024];
     let mut headings = [Point::default(); 3];
-    grid.patch(&[Edit { cell: 30, value: 1 }])?;
+    let door = Edit { cell: 30, value: 1 };
+    grid.begin_update(&[door], &[])?;
+    assert!(!grid.pump(1)?);
+    grid.cancel_update();
+    assert_ne!(grid.next_map()[30], NONE);
+    grid.begin_update(&[door], &[])?;
+    while !grid.pump(128)? {}
     assert_eq!(grid.next_map()[30], NONE);
     assert_eq!(grid.costs()[30], NONE);
     assert_eq!(grid.direction_codes()[30], 4);

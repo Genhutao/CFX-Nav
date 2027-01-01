@@ -24,6 +24,10 @@ def bind(name, result, *args):
 create = bind("create", handle, u32, u32, u32, u32)
 destroy = bind("destroy", None, handle)
 build = bind("build", c.c_int32, handle, c.POINTER(c.c_uint8), u32, u32p, u32)
+reserve_updates = bind("reserve_updates", c.c_int32, handle, u32, u32)
+begin_build = bind("begin_build", c.c_int32, handle, u32p, u32)
+write_tiles = bind("write_tiles", c.c_int32, handle, u32, c.POINTER(c.c_uint8), u32)
+pump = bind("pump", c.c_int32, handle, u32)
 next_batch = bind("next_batch", c.c_int32, handle, u32p, u32, u32p)
 direction_codes = bind("direction_codes", c.c_int32, handle, u32p, u32, c.POINTER(c.c_uint8))
 update_codes = bind("update_codes", c.c_int32, handle, c.POINTER(Move), u32, c.POINTER(c.c_uint8), u32)
@@ -46,7 +50,17 @@ try:
     cells = (u32 * 3)(0, 64, 1024)
     walls = (c.c_uint8 * (64 * 32))()
     walls[30] = 1
-    check(build(nav, walls, 64, (u32 * 2)(63, 2047), 2))
+    check(reserve_updates(nav, 0, 2))
+    check(begin_build(nav, (u32 * 2)(63, 2047), 2))
+    for first in range(0, len(walls), 512):
+        chunk = (c.c_uint8 * 512).from_buffer(walls, first)
+        check(write_tiles(nav, first, chunk, len(chunk)))
+    # An engine can do one or more pump calls per frame.
+    while True:
+        result = pump(nav, 128)
+        check(result)
+        if not result:
+            break
     costs = cost_map(nav)  # Borrowed until a map change or destroy.
     codes = (c.c_uint8 * len(cells))()
     check(direction_codes(nav, cells, len(cells), codes))

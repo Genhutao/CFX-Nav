@@ -44,6 +44,7 @@ struct cfx_nav {
     cfx_nav(int w,int h,uint32_t flags,uint32_t s)
         : grid(w,h,!(flags&CFX_NAV_FOUR_WAY)), terrain((flags&CFX_NAV_TERRAIN)!=0),
           queryOnly((flags&CFX_NAV_QUERY_ONLY)!=0), side(s) {}
+    bool loaded() const { return queryOnly ? !grid.tiles.empty() : grid.ready(); }
     bool crowd() const { return side && grid.ready(); }
     bool busy() const { return update && update->busy(); }
     void prepare() { if (!update) update=std::make_unique<cfx_cpu::RouteUpdate>(grid); }
@@ -100,7 +101,7 @@ struct cfx_nav {
         // Keep the capacity reserved on both grids across synchronous builds.
         // The next cooperative commit swaps the front goal vector to the back.
         if (update) updated.goals.reserve(grid.goals.capacity());
-        if (!updated.solve(goals,count,!side)) return CFX_NAV_INVALID;
+        if (!updated.solve(goals,count,!side,terrain)) return CFX_NAV_INVALID;
         MassGrid volumes;
         if (side) {
             volumes.build<true>(updated.width(),updated.height(),int(side),10.f,
@@ -120,40 +121,73 @@ struct cfx_nav {
 };
 
 namespace {
-// In large scattered batches a map lookup often waits on a different cache
-// line for every actor. Look ahead only for that access pattern. Adjacent,
-// sorted and small batches stay on the plain loop. The hint is optional.
-template<class Fn>
-void gather(const uint8_t* map,uint32_t n,const uint32_t* ids,uint32_t count,Fn write) {
-    uint32_t i=0;
-#if defined(CFX_NAV_PREFETCH_X64)
-    if (count>=65536 && n>=1048576) {
+// Sampling chooses the loop, never which IDs are trusted. Empty actor slots
+// and inaccessible map cells are distinct; neither requires a second map
+// read when a shared field has just one goal.
+struct BatchLayout {
+    bool mixed=false, adjacent=false, scattered=false, stationary=false;
+
+    BatchLayout(uint32_t n,const uint32_t* ids,uint32_t count,const uint8_t* probe=nullptr) {
+        if (count<4096) return;
         const uint32_t pitch=count/32;
-        unsigned scattered=0;
+        unsigned holes=0, nearPairs=0, farPairs=0, still=0;
         for (uint32_t j=0;j<32;++j) {
             const uint32_t a=ids[j*pitch], b=ids[j*pitch+1];
-            scattered+=unsigned(a<n && b<n && (a^b)>=32768);
+            holes+=a>=n;
+            nearPairs+=(a^b)<32;
+            farPairs+=(a^b)>=32768;
+            if (probe && a<n) still+=probe[a]==4;
         }
-        if (scattered>=24) {
-            constexpr uint32_t lookahead=96, block=8;
-            for (;count-i>=lookahead+block;i+=block) {
-                for (uint32_t j=0;j<block;++j) {
-                    const uint32_t cell=ids[i+lookahead+j];
-                    if (cell>=n) continue;
+        mixed=holes>0 && holes<32;
+        adjacent=nearPairs>=24 && !mixed;
+        stationary=still>=2;
+        scattered=n>=1048576 && farPairs>=21 && (count>=65536 || mixed || stationary);
+    }
+};
+
+// Keep the predictable branch for dense batches. In mixed batches, mask a
+// missing ID down to index zero *before* reading and replace its result by 4.
+// A ready field always contains at least one cell. In-place next_batch reads
+// each ID before overwriting it.
+template<bool Mixed,class Fn>
+void gather(const uint8_t* map,uint32_t n,const uint32_t* ids,uint32_t count,bool scattered,Fn write) {
+    auto emit=[&](uint32_t i) {
+        const uint32_t v=ids[i];
+        if constexpr (Mixed) {
+            const uint32_t valid=0u-uint32_t(v<n);
+            write(i,v,uint8_t((map[v&valid]&valid)|(4u&~valid)));
+        } else {
+            write(i,v,uint8_t(v<n ? map[v] : 4));
+        }
+    };
+    uint32_t i=0;
+#if defined(CFX_NAV_PREFETCH_X64)
+    if (scattered) {
+        constexpr uint32_t lookahead=96, block=8;
+        for (;count-i>=lookahead+block;i+=block) {
+            for (uint32_t j=0;j<block;++j) {
+                uint32_t v=ids[i+lookahead+j];
+                if constexpr (Mixed) v&=0u-uint32_t(v<n);
+                else if (v>=n) continue;
 #if defined(_MSC_VER)
-                    _mm_prefetch(reinterpret_cast<const char*>(map+cell),_MM_HINT_T0);
+                _mm_prefetch(reinterpret_cast<const char*>(map+v),_MM_HINT_T0);
 #else
-                    __builtin_prefetch(map+cell);
+                __builtin_prefetch(map+v);
 #endif
-                }
-                for (uint32_t j=0;j<block;++j) write(i+j);
             }
+            for (uint32_t j=0;j<block;++j) emit(i+j);
         }
     }
 #else
-    (void)map; (void)n; (void)ids;
+    (void)scattered;
 #endif
-    for (;i<count;++i) write(i);
+    for (;i<count;++i) emit(i);
+}
+template<class Fn>
+void sampleCodes(const uint8_t* map,uint32_t n,const uint32_t* ids,uint32_t count,Fn write) {
+    const BatchLayout layout(n,ids,count);
+    if (layout.mixed) gather<true>(map,n,ids,count,layout.scattered,write);
+    else gather<false>(map,n,ids,count,layout.scattered,write);
 }
 template<class F> int32_t guarded(F fn) noexcept {
     try { return fn(); }
@@ -204,20 +238,10 @@ int32_t cfx_nav_build(cfx_nav* nav,const uint8_t* tiles,uint32_t stride,
     return guarded([&]() -> int32_t {
         RouteGrid updated=nav->blank();
         updated.tiles.resize(updated.size());
-        uint8_t mask=0;
         for (uint32_t y=0;y<h;++y) {
             const uint8_t* src=tiles+size_t(stride)*y;
-            auto* dst=updated.tiles.data()+y*w;
-            if (nav->terrain) {
-                for (uint32_t x=0;x<w;++x) {
-                    mask|=src[x];
-                    dst[x]=src[x];
-                }
-            } else {
-                for (uint32_t x=0;x<w;++x) dst[x]=uint8_t(!src[x]);
-            }
+            if (!updated.writeTiles(y*w,src,w,nav->terrain)) return CFX_NAV_INVALID;
         }
-        if (mask>15) return CFX_NAV_INVALID;
         if (nav->queryOnly) {
             nav->grid=std::move(updated);
             ++nav->version;
@@ -230,7 +254,7 @@ int32_t cfx_nav_build(cfx_nav* nav,const uint8_t* tiles,uint32_t stride,
 int32_t cfx_nav_patch(cfx_nav* nav,const cfx_nav_edit* edits,uint32_t count) {
     if (!nav || (!edits && count)) return CFX_NAV_INVALID;
     if (nav->busy()) return CFX_NAV_BUSY;
-    if (!nav->grid.loaded()) return CFX_NAV_NOT_READY;
+    if (!nav->loaded()) return CFX_NAV_NOT_READY;
     if (!count) return CFX_NAV_OK;
     const auto& field=nav->grid;
     bool changed=false;
@@ -264,6 +288,13 @@ int32_t cfx_nav_retarget(cfx_nav* nav,const uint32_t* goals,uint32_t count) {
     if (nav->busy()) return CFX_NAV_BUSY;
     if (!nav->grid.ready()) return CFX_NAV_NOT_READY;
     return guarded([&]() -> int32_t {
+        // Route-only maps already have space for both solver paths. Copy
+        // and validate the new goals before overwriting the old field.
+        if (!nav->side) {
+            if (!nav->grid.solve(goals,count,true,nav->terrain)) return CFX_NAV_INVALID;
+            ++nav->version;
+            return CFX_NAV_OK;
+        }
         RouteGrid updated=nav->blank();
         updated.tiles=nav->grid.tiles;
         return nav->replace(std::move(updated),goals,count,true);
@@ -272,7 +303,7 @@ int32_t cfx_nav_retarget(cfx_nav* nav,const uint32_t* goals,uint32_t count) {
 
 int32_t cfx_nav_reserve_updates(cfx_nav* nav,uint32_t max_edits,uint32_t max_goals) {
     if (!nav || max_goals>uint32_t(nav->grid.size())) return CFX_NAV_INVALID;
-    if (nav->side || !nav->grid.ready()) return CFX_NAV_NOT_READY;
+    if (nav->side || nav->queryOnly) return CFX_NAV_NOT_READY;
     if (nav->busy()) return CFX_NAV_BUSY;
     return guarded([&]() -> int32_t {
         nav->prepare();
@@ -280,12 +311,29 @@ int32_t cfx_nav_reserve_updates(cfx_nav* nav,uint32_t max_edits,uint32_t max_goa
         return CFX_NAV_OK;
     });
 }
+int32_t cfx_nav_begin_build(cfx_nav* nav,const uint32_t* goals,uint32_t goal_count) {
+    if (!nav || !goals || !goal_count || goal_count>uint32_t(nav->grid.size())) return CFX_NAV_INVALID;
+    if (nav->side || nav->queryOnly) return CFX_NAV_NOT_READY;
+    if (nav->busy()) return CFX_NAV_BUSY;
+    for (uint32_t i=0;i<goal_count;++i)
+        if (goals[i]>=uint32_t(nav->grid.size())) return CFX_NAV_INVALID;
+    return guarded([&]() -> int32_t {
+        nav->prepare();
+        nav->update->begin(nav->grid,nullptr,0,goals,goal_count,nav->terrain,true);
+        return CFX_NAV_OK;
+    });
+}
+int32_t cfx_nav_write_tiles(cfx_nav* nav,uint32_t first,const uint8_t* tiles,uint32_t count) {
+    if (!nav || !tiles || !count) return CFX_NAV_INVALID;
+    if (!nav->update) return CFX_NAV_NOT_READY;
+    return nav->update->write(first,tiles,count,nav->terrain);
+}
 int32_t cfx_nav_begin_update(cfx_nav* nav,const cfx_nav_edit* edits,uint32_t count,
                              const uint32_t* goals,uint32_t goal_count) {
     if (!nav || (!edits && count) || (!goals && goal_count) || (!count && !goal_count))
         return CFX_NAV_INVALID;
-    if (nav->side || !nav->grid.ready()) return CFX_NAV_NOT_READY;
     if (nav->busy()) return CFX_NAV_BUSY;
+    if (nav->side || !nav->grid.ready()) return CFX_NAV_NOT_READY;
     const uint32_t n=uint32_t(nav->grid.size());
     if (goal_count>n) return CFX_NAV_INVALID;
     for (uint32_t i=0;i<count;++i)
@@ -293,7 +341,7 @@ int32_t cfx_nav_begin_update(cfx_nav* nav,const cfx_nav_edit* edits,uint32_t cou
     for (uint32_t i=0;i<goal_count;++i) if (goals[i]>=n) return CFX_NAV_INVALID;
     return guarded([&]() -> int32_t {
         nav->prepare();
-        nav->update->begin(nav->grid,edits,count,goals,goal_count);
+        nav->update->begin(nav->grid,edits,count,goals,goal_count,nav->terrain);
         return CFX_NAV_OK;
     });
 }
@@ -318,14 +366,14 @@ const uint8_t* cfx_nav_direction_map(const cfx_nav* nav) {
     return nav && nav->grid.ready() ? nav->grid.direction.data() : nullptr;
 }
 uint32_t cfx_nav_next(const cfx_nav* nav,uint32_t cell) {
-    return nav && cell<nav->grid.next.size() ? nav->grid.next[cell] : CFX_NAV_NONE;
+    return nav && nav->grid.ready() && cell<nav->grid.next.size() ? nav->grid.next[cell] : CFX_NAV_NONE;
 }
 int32_t cfx_nav_direction_codes(const cfx_nav* nav,const uint32_t* cells,uint32_t count,uint8_t* out) {
     if (!nav || (count && (!cells || !out))) return CFX_NAV_INVALID;
     if (!nav->grid.ready()) return CFX_NAV_NOT_READY;
     const auto* map=nav->grid.direction.data();
     const uint32_t n=uint32_t(nav->grid.size());
-    gather(map,n,cells,count,[&](uint32_t i) { out[i]=cells[i]<n ? map[cells[i]] : 4; });
+    sampleCodes(map,n,cells,count,[&](uint32_t i,uint32_t,uint8_t code){out[i]=code;});
     return CFX_NAV_OK;
 }
 int32_t cfx_nav_update_codes(const cfx_nav* nav,const cfx_nav_move* moves,uint32_t count,
@@ -348,16 +396,30 @@ int32_t cfx_nav_next_batch(const cfx_nav* nav,const uint32_t* cells,uint32_t cou
     const auto* next=nav->grid.next.data();
     const uint32_t n=uint32_t(nav->grid.size());
     const auto* codes=nav->grid.direction.data();
+    const bool one=nav->grid.goals.size()==1;
+    const BatchLayout layout(n,cells,count,one ? codes : nullptr);
+    if (layout.adjacent || n<=65536) {
+        // Neighbouring positions share cache lines in the full table.
+        for (uint32_t i=0;i<count;++i) out[i]=cells[i]<n ? next[cells[i]] : CFX_NAV_NONE;
+        return CFX_NAV_OK;
+    }
     const int w=nav->grid.width();
     const int delta[]={-w-1,-w,-w+1,-1,0,1,w-1,w,w+1};
-    gather(codes,n,cells,count,[&](uint32_t i) {
-        const uint32_t cell=cells[i];
-        if (cell>=n) {out[i]=CFX_NAV_NONE; return;}
-        const auto dir=codes[cell];
-        // Only stationary entries need the full table to disambiguate a
-        // goal from an unreachable cell. Moving actors read one byte each.
-        out[i]=dir==4 ? next[cell] : uint32_t(int(cell)+delta[dir]);
-    });
+    if (one && (layout.mixed || layout.stationary)) {
+        const uint32_t goal=nav->grid.goals.front();
+        auto write=[&](uint32_t i,uint32_t v,uint8_t dir) {
+            // For code 4, only the goal can point to itself. An invalid ID
+            // cannot equal goal, so its result is also the all-ones sentinel.
+            const uint32_t missing=uint32_t(dir==4)&uint32_t(v!=goal);
+            out[i]=(v+uint32_t(delta[dir]))|(0u-missing);
+        };
+        if (layout.mixed) gather<true>(codes,n,cells,count,layout.scattered,write);
+        else gather<false>(codes,n,cells,count,layout.scattered,write);
+    } else {
+        gather<false>(codes,n,cells,count,layout.scattered,[&](uint32_t i,uint32_t v,uint8_t dir) {
+            out[i]=dir!=4 ? v+uint32_t(delta[dir]) : (v<n ? next[v] : CFX_NAV_NONE);
+        });
+    }
     return CFX_NAV_OK;
 }
 int32_t cfx_nav_directions(const cfx_nav* nav,const uint32_t* cells,uint32_t count,cfx_nav_point* out) {
@@ -368,7 +430,7 @@ int32_t cfx_nav_directions(const cfx_nav* nav,const uint32_t* cells,uint32_t cou
         {-k,-k},{0,-1},{k,-k}, {-1,0},{0,0},{1,0}, {-k,k},{0,1},{k,k}};
     const auto* codes=nav->grid.direction.data();
     const uint32_t n=uint32_t(nav->grid.size());
-    gather(codes,n,cells,count,[&](uint32_t i) { out[i]=vectors[cells[i]<n ? codes[cells[i]] : 4]; });
+    sampleCodes(codes,n,cells,count,[&](uint32_t i,uint32_t,uint8_t code){out[i]=vectors[code];});
     return CFX_NAV_OK;
 }
 int32_t cfx_nav_path(const cfx_nav* nav,uint32_t start,uint32_t* out,uint32_t cap) {
@@ -403,7 +465,7 @@ int32_t cfx_nav_find_path(const cfx_nav* nav,cfx_nav_query* query,uint32_t start
 int32_t cfx_nav_query_begin(const cfx_nav* nav,cfx_nav_query* query,uint32_t start,uint32_t goal) {
     if (!nav || !query || start>=uint32_t(nav->grid.size()) || goal>=uint32_t(nav->grid.size()))
         return CFX_NAV_INVALID;
-    if (!nav->grid.loaded()) return CFX_NAV_NOT_READY;
+    if (!nav->loaded()) return CFX_NAV_NOT_READY;
     query->owner=nav->serial;
     query->revision=nav->version;
     query->begin(nav->grid,start,goal);
@@ -473,7 +535,7 @@ int32_t cfx_nav_density(const cfx_nav* nav,const uint32_t* cells,uint32_t count,
 }
 int32_t cfx_nav_stats(const cfx_nav* nav,cfx_nav_metrics* out) {
     if (!nav || !out) return CFX_NAV_INVALID;
-    if (!nav->grid.loaded()) return CFX_NAV_NOT_READY;
+    if (!nav->loaded()) return CFX_NAV_NOT_READY;
     *out={uint32_t(nav->version),nav->mass.regions(),nav->ticks,
           nav->mass.spawned(),nav->mass.remaining(),nav->mass.arrived()};
     return CFX_NAV_OK;

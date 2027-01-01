@@ -45,6 +45,18 @@ unsafe extern "C" {
     ) -> i32;
     fn cfx_nav_patch(nav: *mut c_void, changes: *const Edit, n: u32) -> i32;
     fn cfx_nav_retarget(nav: *mut c_void, goals: *const u32, n: u32) -> i32;
+    fn cfx_nav_reserve_updates(nav: *mut c_void, edits: u32, goals: u32) -> i32;
+    fn cfx_nav_begin_build(nav: *mut c_void, goals: *const u32, n: u32) -> i32;
+    fn cfx_nav_write_tiles(nav: *mut c_void, first: u32, tiles: *const u8, n: u32) -> i32;
+    fn cfx_nav_begin_update(
+        nav: *mut c_void,
+        edits: *const Edit,
+        n: u32,
+        goals: *const u32,
+        k: u32,
+    ) -> i32;
+    fn cfx_nav_pump(nav: *mut c_void, units: u32) -> i32;
+    fn cfx_nav_cancel_update(nav: *mut c_void);
     fn cfx_nav_next_batch(nav: *const c_void, ids: *const u32, n: u32, out: *mut u32) -> i32;
     fn cfx_nav_directions(nav: *const c_void, ids: *const u32, n: u32, out: *mut Point) -> i32;
     fn cfx_nav_next_map(nav: *const c_void) -> *const u32;
@@ -105,18 +117,27 @@ unsafe impl Sync for Grid {}
 unsafe impl Send for Query {}
 
 impl Grid {
-    /// Tightly packed rows, 0=open for unweighted maps. Inputs are copied.
-    /// QUERY_ONLY takes an empty goal slice. Field views are then empty.
-    pub fn new(w: u32, h: u32, flags: u32, tiles: &[u8], goals: &[u32]) -> Result<Self, i32> {
+    fn create(w: u32, h: u32, flags: u32) -> Result<Self, i32> {
         let size = (w as usize).checked_mul(h as usize).ok_or(INVALID)?;
-        if tiles.len() != size
-            || goals.is_empty() != (flags & QUERY_ONLY != 0)
-            || unsafe { cfx_nav_version() } >> 16 != 1
-        {
+        if unsafe { cfx_nav_version() } >> 16 != 1 {
             return Err(INVALID);
         }
         let ptr = NonNull::new(unsafe { cfx_nav_create(w, h, flags, 0) }).ok_or(INVALID)?;
-        let grid = Self { ptr, size };
+        Ok(Self { ptr, size })
+    }
+    /// Allocate a route grid for a streamed first build, before gameplay.
+    pub fn for_loading(w: u32, h: u32, flags: u32, edits: u32, goals: u32) -> Result<Self, i32> {
+        let mut grid = Self::create(w, h, flags)?;
+        grid.reserve_updates(edits, goals)?;
+        Ok(grid)
+    }
+    /// Tightly packed rows, 0=open for unweighted maps. Inputs are copied.
+    /// QUERY_ONLY takes an empty goal slice. Field views are then empty.
+    pub fn new(w: u32, h: u32, flags: u32, tiles: &[u8], goals: &[u32]) -> Result<Self, i32> {
+        let grid = Self::create(w, h, flags)?;
+        if tiles.len() != grid.size || goals.is_empty() != (flags & QUERY_ONLY != 0) {
+            return Err(INVALID);
+        }
         check(unsafe {
             cfx_nav_build(
                 grid.ptr.as_ptr(),
@@ -176,6 +197,45 @@ impl Grid {
     }
     pub fn retarget(&mut self, goals: &[u32]) -> Result<(), i32> {
         check(unsafe { cfx_nav_retarget(self.ptr.as_ptr(), goals.as_ptr(), count(goals.len())?) })
+    }
+    pub fn reserve_updates(&mut self, edits: u32, goals: u32) -> Result<(), i32> {
+        check(unsafe { cfx_nav_reserve_updates(self.ptr.as_ptr(), edits, goals) })
+    }
+    pub fn begin_build(&mut self, goals: &[u32]) -> Result<(), i32> {
+        check(unsafe {
+            cfx_nav_begin_build(self.ptr.as_ptr(), goals.as_ptr(), count(goals.len())?)
+        })
+    }
+    /// Copy a consecutive chunk. First is the next expected cell ID.
+    pub fn write_tiles(&mut self, first: u32, tiles: &[u8]) -> Result<(), i32> {
+        check(unsafe {
+            cfx_nav_write_tiles(
+                self.ptr.as_ptr(),
+                first,
+                tiles.as_ptr(),
+                count(tiles.len())?,
+            )
+        })
+    }
+    /// An empty goal slice keeps the current goals.
+    pub fn begin_update(&mut self, edits: &[Edit], goals: &[u32]) -> Result<(), i32> {
+        check(unsafe {
+            cfx_nav_begin_update(
+                self.ptr.as_ptr(),
+                edits.as_ptr(),
+                count(edits.len())?,
+                goals.as_ptr(),
+                count(goals.len())?,
+            )
+        })
+    }
+    pub fn pump(&mut self, units: u32) -> Result<bool, i32> {
+        let rc = unsafe { cfx_nav_pump(self.ptr.as_ptr(), units) };
+        check(rc)?;
+        Ok(rc == 0)
+    }
+    pub fn cancel_update(&mut self) {
+        unsafe { cfx_nav_cancel_update(self.ptr.as_ptr()) }
     }
     pub fn advance(&self, ids: &mut [u32]) -> Result<(), i32> {
         let p = ids.as_mut_ptr();

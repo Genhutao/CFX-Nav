@@ -3,7 +3,7 @@
  * 联合文件：cfx_main.go（cgo 绑定 + 基准 + SSE 服务）
  *
  * 相对 JS 版的优化（重写时主动实施）：
- *   ⑤ Dial 桶队列场求解：边权 {1,√2} 缩放为整数 {1000,1414}，循环桶单趟精确
+ *   ⑤ 分组 Dial 场求解：边权 {1,√2} 缩放为整数 {1000,1414}，循环桶单趟精确
  *      O(V+E)，替代最多 24 轮全图 Gauss-Seidel 扫掠；
  *   ① 走廊序保持闭式推进：廊内成员按弧长排序后队首→队尾单趟扫，
  *      p'=min(p+v·dt, p_prev-gap)，无配对测距、无振荡可能（降维兑现到物理层）；
@@ -23,7 +23,12 @@
 #include <string>
 #include <array>
 #include <algorithm>
+#if defined(__AVX2__) && defined(__BMI2__) && (defined(__GNUC__) || defined(__clang__))
+#define CFX_BATCHED_SEPARATION
+#include <immintrin.h>
+#else
 #include <xmmintrin.h>
+#endif
 #include <omp.h>
 #include "cfx_extents_internal.hpp"
 
@@ -79,6 +84,15 @@ struct Field {
   std::vector<Corridor> corrs;
   std::vector<int32_t> activeCorrs;           /* 活跃走廊索引集合（消除空走廊全量扫描） */
   float readiness = 0;
+
+  // Only active goals need full-size arrays. New slots have no route yet.
+  void prepare(int n) {
+    if (int(cost.size())==n) return;
+    cost.assign(n,1e9f); dist.assign(n,IINF);
+    dirX.assign(n,0.f); dirY.assign(n,0.f);
+    cellCorr.assign(n,-1);
+    readiness=0.f;
+  }
 };
 
 struct Agent {
@@ -127,7 +141,8 @@ struct Sim {
 
   // Owned by this simulation, including when separate games run in parallel.
   ExtentsContext extents;
-  std::vector<std::vector<int32_t>> dialBuckets;
+  std::array<std::vector<int32_t>,3> dialBuckets;
+  bool maskReady = false;
   std::vector<float> rawDirX, rawDirY;
   struct alignas(64) RiderScratch {
     std::vector<int> counts, offsets;
@@ -149,6 +164,9 @@ struct Sim {
   std::vector<int32_t> order;
   std::vector<int32_t> activeCells;           /* 稀疏活跃网格索引列表（O(N) 极速重构） */
   std::vector<int32_t> agentCell;             /* 紧凑临时缓存：每帧 agent 所在 cellId，消灭重复计算与非连续访存 */
+  // Compact occupancy for large maps; used only by separation. One bit
+  // per cell keeps the 3-row neighbourhood stencil in cache.
+  std::vector<uint32_t> occupiedWords;
   bool gridValid = false;                     /* 空间网格有效性标记，避免每帧双重重复排序 */
 
   inline float getOcc(int cell) const {
@@ -181,145 +199,160 @@ ExtentsContext& extentsContext(void* sim) {
   return static_cast<Sim*>(sim)->extents;
 }
 
-/* ==================== 拓扑通道净空宽度变换（水力学流阻基底 O(V) 极速双趟算法） ==================== */
-static void computeClearance(Sim& S){
-  if ((int)S.clearance.size() != S.V) S.clearance.assign(S.V, 0);
-  const int w = S.w, h = S.h;
-  for (int i = 0; i < S.V; i++) {
-    S.clearance[i] = S.blocked[i] ? 0 : 4;
-  }
-  /* 第一趟：左上到右下 */
-  for (int y = 0; y < h; y++) {
-    for (int x = 0; x < w; x++) {
-      const int idx = y * w + x;
-      if (S.clearance[idx] == 0) continue;
-      int c = S.clearance[idx];
-      if (x > 0) c = std::min(c, S.clearance[idx - 1] + 1);
-      if (y > 0) {
-        c = std::min(c, S.clearance[idx - w] + 1);
-        if (x > 0) c = std::min(c, S.clearance[idx - w - 1] + 1);
-        if (x + 1 < w) c = std::min(c, S.clearance[idx - w + 1] + 1);
-      }
-      S.clearance[idx] = (uint8_t)std::min(4, c);
-    }
-  }
-  /* 第二趟：右下到左上 */
-  for (int y = h - 1; y >= 0; y--) {
-    for (int x = w - 1; x >= 0; x--) {
-      const int idx = y * w + x;
-      if (S.clearance[idx] == 0) continue;
-      int c = S.clearance[idx];
-      if (x + 1 < w) c = std::min(c, S.clearance[idx + 1] + 1);
-      if (y + 1 < h) {
-        c = std::min(c, S.clearance[idx + w] + 1);
-        if (x + 1 < w) c = std::min(c, S.clearance[idx + w + 1] + 1);
-        if (x > 0) c = std::min(c, S.clearance[idx + w - 1] + 1);
-      }
-      S.clearance[idx] = (uint8_t)std::max(1, std::min(4, c));
-    }
+// A serialized OpenMP parallel region still enters the runtime on small maps.
+template<class Body> static inline void forRows(const Sim& s,const Body& body) {
+  if (s.V<65536 || omp_get_max_threads()<2) {
+    for (int y=0;y<s.h;++y) body(y);
+  } else {
+    #pragma omp parallel for schedule(static)
+    for (int y=0;y<s.h;++y) body(y);
   }
 }
 
-/* 预烘焙 8-bit 紧凑墙体掩码：Bit0..3 正交墙，Bit4..7 外凸角 (Corner Shadowing) */
+/* Separable, capped Chebyshev distance. Horizontal distances fit in a byte.
+ * A wall in row y+d contributes max(abs(d), horizontal distance), so the
+ * 7-row vertical minimum is exact at the required cap of four. The mask
+ * buffer is scratch here and is rebuilt by recountOpen immediately after. */
+static void computeClearance(Sim& S) {
+  const int w=S.w, h=S.h;
+  S.clearance.resize(S.V);
+  S.wallMask.resize(S.V);
+  forRows(S,[&](int y) {
+    const uint8_t* __restrict b=S.blocked.data();
+    uint8_t* __restrict first=S.wallMask.data();
+    const int row=y*w;
+    auto border=[&](int x) {
+      int r=4;
+      for (int k=std::max(0,x-3);k<=std::min(w-1,x+3);++k)
+        if (b[row+k]) r=std::min(r,std::abs(k-x));
+      first[row+x]=uint8_t(r);
+    };
+    for (int x=0;x<std::min(3,w);++x) border(x);
+    #pragma omp simd
+    for (int x=3;x<w-3;++x) {
+      const int i=row+x;
+      uint8_t v=b[i], n=!v;
+      v|=b[i-1] | b[i+1]; n+=!v;
+      v|=b[i-2] | b[i+2]; n+=!v;
+      v|=b[i-3] | b[i+3]; n+=!v;
+      first[i]=n;
+    }
+    for (int x=std::max(3,w-3);x<w;++x) border(x);
+  });
+  forRows(S,[&](int y) {
+    const uint8_t* __restrict first=S.wallMask.data();
+    uint8_t* __restrict out=S.clearance.data()+w*y;
+    const uint8_t *base=first+w*y;
+    const uint8_t *a=first+w*std::max(0,y-1), *b1=first+w*std::min(h-1,y+1);
+    const uint8_t *c=first+w*std::max(0,y-2), *d=first+w*std::min(h-1,y+2);
+    const uint8_t *e=first+w*std::max(0,y-3), *f=first+w*std::min(h-1,y+3);
+    #pragma omp simd
+    for (int x=0;x<w;++x) {
+      const uint8_t p=std::min(a[x],b1[x]), q=std::min(c[x],d[x]), r=std::min(e[x],f[x]);
+      const uint8_t v=std::min<uint8_t>(base[x],p<1 ? 1 : p);
+      const uint8_t t=std::min<uint8_t>(v,q<2 ? 2 : q);
+      out[x]=std::min<uint8_t>(t,r<3 ? 3 : r);
+    }
+  });
+}
+
+// A diagonal is an exposed corner only if both adjoining sides are clear.
+static inline uint8_t sideMask(const Sim& S,int i) {
+  const int w=S.w, x=i%w;
+  const auto& b=S.blocked;
+  const bool l=!x || b[i-1],r=x+1==w || b[i+1];
+  const bool u=i<w || b[i-w],d=i>=S.V-w || b[i+w];
+  return uint8_t(l | (r<<1) | (u<<2) | (d<<3) |
+    ((!l && !u && b[i-w-1])<<4) | ((!r && !u && b[i-w+1])<<5) |
+    ((!l && !d && b[i+w-1])<<6) | ((!r && !d && b[i+w+1])<<7));
+}
+
 static void computeWallMask(Sim& S) {
-  if ((int)S.wallMask.size() != S.V) S.wallMask.assign(S.V, 0);
-  const int w = S.w, h = S.h;
-  #pragma omp parallel for schedule(static) if(S.V >= 65536)
-  for (int y = 0; y < h; y++) {
-    for (int x = 0; x < w; x++) {
-      const int id = y * w + x;
-      if (S.blocked[id]) {
-        S.wallMask[id] = 0xFF;
-        continue;
-      }
-      uint8_t m = 0;
-      const bool leftB   = (x == 0     || S.blocked[id - 1]);
-      const bool rightB  = (x == w - 1 || S.blocked[id + 1]);
-      const bool bottomB = (y == 0     || S.blocked[id - w]);
-      const bool topB    = (y == h - 1 || S.blocked[id + w]);
-
-      if (leftB)   m |= (1 << 0);
-      if (rightB)  m |= (1 << 1);
-      if (bottomB) m |= (1 << 2);
-      if (topB)    m |= (1 << 3);
-
-      if (!leftB && !bottomB && (x > 0 && y > 0 && S.blocked[id - w - 1])) {
-        m |= (1 << 4);
-      }
-      if (!rightB && !bottomB && (x < w - 1 && y > 0 && S.blocked[id - w + 1])) {
-        m |= (1 << 5);
-      }
-      if (!leftB && !topB && (x > 0 && y < h - 1 && S.blocked[id + w - 1])) {
-        m |= (1 << 6);
-      }
-      if (!rightB && !topB && (x < w - 1 && y < h - 1 && S.blocked[id + w + 1])) {
-        m |= (1 << 7);
-      }
-
-      S.wallMask[id] = m;
+  const int w=S.w,h=S.h;
+  S.wallMask.resize(S.V);
+  forRows(S,[&](int y) {
+    const uint8_t* __restrict b=S.blocked.data();
+    uint8_t* __restrict mask=S.wallMask.data();
+    const int row=y*w;
+    auto border=[&](int i) { mask[i]=b[i] ? 255 : sideMask(S,i); };
+    if (!y || y==h-1 || w<3) {
+      for (int x=0;x<w;++x) border(row+x);
+      return;
     }
-  }
+    border(row); border(row+w-1);
+    #pragma omp simd
+    for (int x=1;x<w-1;++x) {
+      const int i=row+x;
+      const uint8_t l=b[i-1],r=b[i+1],u=b[i-w],d=b[i+w];
+      const uint8_t sides=l|(r<<1)|(u<<2)|(d<<3);
+      const uint8_t corners= ((b[i-w-1]&~(l|u))<<4) | ((b[i-w+1]&~(r|u))<<5)
+                           | ((b[i+w-1]&~(l|d))<<6) | ((b[i+w+1]&~(r|d))<<7);
+      mask[i]=uint8_t(-b[i] | sides | corners);
+    }
+  });
+  S.maskReady=true;
 }
 
-/* ==================== Dial 桶队列场求解（⑤：稳健循环桶队列，正确支持节点多次松弛入桶） ==================== */
-static void dialSolve(Sim& S, Field& F, int g){
-  const int C = W_DIAG;                       /* 最大边权 → 循环桶规模 C+1 */
-  auto& dist = F.dist;
-  std::fill(dist.begin(), dist.end(), IINF);
-
-  auto& bk = S.dialBuckets;
-  if (bk.empty()) bk.resize(C + 1);
-  for (int i = 0; i <= C; i++) bk[i].clear();
-
-  dist[g] = 0;
-  bk[0].push_back(g);
-  int64_t live = 1; int cur = 0;
-  const int w = S.w, h = S.h;
-  const int NB_OFF[8] = { -1, 1, -w, w, -w - 1, -w + 1, w - 1, w + 1 };
-  const int NB_DX[8]  = { -1, 1,  0, 0,     -1,      1,    -1,     1 };
-  const int NB_DY[8]  = {  0, 0, -1, 1,     -1,     -1,     1,     1 };
-
-  while (live > 0) {
-    auto& b = bk[cur % (C + 1)];
-    if (b.empty()) { cur++; continue; }
-    int u = b.back(); b.pop_back(); live--;
-    if (dist[u] < cur) continue;              /* 惰性过期项 */
-    S.opsField++;
-    const int ux = u % w, uy = u / w;
-    const bool isSafeInterior = (ux > 0 && ux < w - 1 && uy > 0 && uy < h - 1);
-
-    for (int k = 0; k < 8; k++) {
-      int v;
-      if (isSafeInterior) {
-        v = u + NB_OFF[k];
-      } else {
-        const int nx = ux + NB_DX[k], ny = uy + NB_DY[k];
-        if (!S.inb(nx, ny)) continue;
-        v = ny * w + nx;
-      }
-      if (S.blocked[v]) continue;
-      if (NB_DX[k] && NB_DY[k]) {              /* 禁止对角剪切 */
-        if (S.blocked[uy * w + (ux + NB_DX[k])] ||
-            S.blocked[(uy + NB_DY[k]) * w + ux]) continue;
-      }
-      /* 水力学流阻加权：宽通道(clearance大)流阻低，边权优惠最高 9% */
-      const int cl = S.clearance.empty() ? 1 : (int)S.clearance[v];
-      const int discount = (cl - 1) * 30;     /* 0, 30, 60, 90 优惠 */
-      const int nd = cur + (NBW[k] - discount);
-      if (nd < dist[v]) {
-        dist[v] = nd;
-        bk[nd % (C + 1)].push_back(v);
-        live++;
-      }
+// All edges cost at least 910. No two vertices in the same 910-unit
+// interval can improve one another, so the interval can be settled in any
+// order. Even a 1,414-unit diagonal reaches at most two intervals ahead.
+// An improvement within the same pending interval needs no extra entry.
+static int dialSolve(Sim& S, Field& F, int g) {
+  constexpr int span=W_STRAIGHT-90;
+  static_assert(W_DIAG+30<=2*span,"an edge could skip both pending intervals");
+  if (!S.maskReady) computeWallMask(S);
+  auto& buckets=S.dialBuckets;
+  int* __restrict d=F.dist.data();
+  const uint8_t* __restrict walls=S.wallMask.data();
+  const uint8_t* __restrict clear=S.clearance.data();
+  std::fill_n(d,S.V,IINF);
+  d[g]=0;
+  buckets[0].push_back(g);
+  const int w=S.w;
+  int visited=0;
+  for (int page=0,base=0;;++page,base+=span) {
+    auto& current=buckets[page%3];
+    auto& upcoming=buckets[(page+1)%3];
+    auto& later=buckets[(page+2)%3];
+    if (current.empty() && upcoming.empty()) break;
+    const int boundary=base+2*span;
+    for (int u:current) {
+      const int du=d[u];
+      if (du<base) continue; // stale after a decrease across an interval
+      ++visited;
+      auto relax=[&](int v,int edge) {
+        const int old=d[v];
+        const int alt=du+edge+30-30*clear[v];
+        if (alt>=old) return;
+        d[v]=alt;
+        if (alt<boundary) {
+          if (old>=boundary || old==IINF) upcoming.push_back(v);
+        } else if (old==IINF) {
+          later.push_back(v);
+        }
+      };
+      const uint8_t mask=walls[u]==255 ? sideMask(S,u) : walls[u];
+      if (!(mask&1)) relax(u-1,W_STRAIGHT);
+      if (!(mask&2)) relax(u+1,W_STRAIGHT);
+      if (!(mask&4)) relax(u-w,W_STRAIGHT);
+      if (!(mask&8)) relax(u+w,W_STRAIGHT);
+      if (!(mask&0x15)) relax(u-w-1,W_DIAG);
+      if (!(mask&0x26)) relax(u-w+1,W_DIAG);
+      if (!(mask&0x49)) relax(u+w-1,W_DIAG);
+      if (!(mask&0x8a)) relax(u+w+1,W_DIAG);
     }
+    current.clear();
   }
+  S.opsField+=visited;
+  return visited-int(S.blocked[g]!=0);
 }
 
 /* 每个仿真实例只保留一对流场工作数组，多个目标按顺序复用。 */
 static void computeField(Sim& S, Field& F){
   const int V = S.V, w = S.w, h = S.h;
   if (F.gx < 0) return;
-  dialSolve(S, F, F.gy * w + F.gx);
+  F.prepare(V);
+  const int r=dialSolve(S, F, F.gy * w + F.gx);
 
   S.rawDirX.resize(V);
   S.rawDirY.resize(V);
@@ -334,70 +367,71 @@ static void computeField(Sim& S, Field& F){
   float* __restrict dirY         = F.dirY.data();
 
   /* ==================== PASS 1: 代价重建 + 父指针 + 中心差分单趟融合 ==================== */
-  #pragma omp parallel for schedule(static) if(V >= 65536)
-  for (int i = 0; i < V; i++) {
-    if (blk[i] || dist[i] >= IINF) {
-      cost[i] = 1e9f;
-      rawX[i] = 0.f;
-      rawY[i] = 0.f;
-      continue;
-    }
-
-    cost[i] = (float)dist[i] / (float)SCALE;
-    const int x = i % w, y = i / w;
-
-    // 1. 本地寄存器内直接差分
-    const int cL = (x > 0     && !blk[i - 1]) ? dist[i - 1] : dist[i];
-    const int cR = (x + 1 < w && !blk[i + 1]) ? dist[i + 1] : dist[i];
-    const int cU = (y > 0     && !blk[i - w]) ? dist[i - w] : dist[i];
-    const int cD = (y + 1 < h && !blk[i + w]) ? dist[i + w] : dist[i];
-
-    const float gx = (float)(cL - cR);
-    const float gy = (float)(cU - cD);
-    const float glen2 = gx * gx + gy * gy;
-
-    if (glen2 > 1e-4f) {
-      const float invG = fast_inv_sqrt(glen2);
-      rawX[i] = gx * invG;
-      rawY[i] = gy * invG;
-    } else {
-      // 平坦极小值区：即席查找最优父指针兜底，零全局数组存储
-      int best = -1, bc = dist[i] + 1;
-      int minNeighDist = dist[i], minNeigh = -1;
-      for (int k = 0; k < 8; k++) {
-        const int nx = x + NB[k][0], ny = y + NB[k][1];
-        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
-        const int v = ny * w + nx;
-        if (blk[v] || dist[v] >= IINF) continue;
-        if (NB[k][0] && NB[k][1]) {
-          if (blk[y * w + nx] || blk[ny * w + x]) continue;
-        }
-        const int clVal = clr ? (int)clr[v] : 1;
-        const int discount = (clVal - 1) * 30;
-        const int cc = dist[v] + (NBW[k] - discount);
-        if (cc < bc) { bc = cc; best = v; }
-        if (dist[v] < minNeighDist) { minNeighDist = dist[v]; minNeigh = v; }
-      }
-      if (best < 0 && minNeigh >= 0) best = minNeigh;
-
-      if (best >= 0) {
-        float dx = (float)(best % w - x), dy = (float)(best / w - y);
-        float pl = std::sqrt(dx * dx + dy * dy);
-        if (pl < 1e-9f) pl = 1.0f;
-        rawX[i] = dx / pl;
-        rawY[i] = dy / pl;
-      } else {
+  const uint8_t* __restrict walls = S.wallMask.data();
+  forRows(S,[&](int y) {
+    for (int x=0;x<w;++x) {
+      const int i=y*w+x;
+      if (blk[i] || dist[i] >= IINF) {
+        cost[i] = 1e9f;
         rawX[i] = 0.f;
         rawY[i] = 0.f;
+        continue;
+      }
+
+      cost[i] = (float)dist[i] / (float)SCALE;
+      const uint8_t mask=walls[i];
+      const int cL=(mask&1) ? dist[i] : dist[i-1];
+      const int cR=(mask&2) ? dist[i] : dist[i+1];
+      const int cU=(mask&4) ? dist[i] : dist[i-w];
+      const int cD=(mask&8) ? dist[i] : dist[i+w];
+
+      const float gx = (float)(cL - cR);
+      const float gy = (float)(cU - cD);
+      const float glen2 = gx * gx + gy * gy;
+
+      if (glen2 > 1e-4f) {
+        const float invG = fast_inv_sqrt(glen2);
+        rawX[i] = gx * invG;
+        rawY[i] = gy * invG;
+      } else {
+        // 平坦极小值区：即席查找最优父指针兜底，零全局数组存储
+        int best = -1, bc = dist[i] + 1;
+        int minNeighDist = dist[i], minNeigh = -1;
+        for (int k = 0; k < 8; k++) {
+          const int nx = x + NB[k][0], ny = y + NB[k][1];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const int v = ny * w + nx;
+          if (blk[v] || dist[v] >= IINF) continue;
+          if (NB[k][0] && NB[k][1]) {
+            if (blk[y * w + nx] || blk[ny * w + x]) continue;
+          }
+          const int clVal = clr ? (int)clr[v] : 1;
+          const int discount = (clVal - 1) * 30;
+          const int cc = dist[v] + (NBW[k] - discount);
+          if (cc < bc) { bc = cc; best = v; }
+          if (dist[v] < minNeighDist) { minNeighDist = dist[v]; minNeigh = v; }
+        }
+        if (best < 0 && minNeigh >= 0) best = minNeigh;
+
+        if (best >= 0) {
+          float dx = (float)(best % w - x), dy = (float)(best / w - y);
+          float pl = std::sqrt(dx * dx + dy * dy);
+          if (pl < 1e-9f) pl = 1.0f;
+          rawX[i] = dx / pl;
+          rawY[i] = dy / pl;
+        } else {
+          rawX[i] = 0.f;
+          rawY[i] = 0.f;
+        }
       }
     }
-  }
+  });
 
-  /* ==================== PASS 2: 全图流场连续 4 邻域扩散滤波 ==================== */
-  #pragma omp parallel for schedule(static) if(V >= 65536)
-  for (int y = 0; y < h; y++) {
-    const int row = y * w;
-    for (int x = 0; x < w; x++) {
+  // Four-neighbour diffusion in a fixed order. Blocked and unreachable
+  // neighbours were explicitly zeroed by the previous pass.
+  forRows(S,[&](int y) {
+    const int row=y*w;
+    for (int x=0;x<w;++x) {
       const int i = row + x;
       if (blk[i] || dist[i] >= IINF) {
         dirX[i] = 0.f; dirY[i] = 0.f;
@@ -405,20 +439,11 @@ static void computeField(Sim& S, Field& F){
       }
 
       float ax = rawX[i] * 2.0f, ay = rawY[i] * 2.0f;
-      const int nbrs[4] = {
-        (x > 0)     ? i - 1 : -1,
-        (x + 1 < w) ? i + 1 : -1,
-        (y > 0)     ? i - w : -1,
-        (y + 1 < h) ? i + w : -1
-      };
-
-      for (int k = 0; k < 4; k++) {
-        const int v = nbrs[k];
-        if (v >= 0 && !blk[v] && dist[v] < IINF) {
-          ax += rawX[v];
-          ay += rawY[v];
-        }
-      }
+      const uint8_t mask=walls[i];
+      if (!(mask&1)) { ax+=rawX[i-1]; ay+=rawY[i-1]; }
+      if (!(mask&2)) { ax+=rawX[i+1]; ay+=rawY[i+1]; }
+      if (!(mask&4)) { ax+=rawX[i-w]; ay+=rawY[i-w]; }
+      if (!(mask&8)) { ax+=rawX[i+w]; ay+=rawY[i+w]; }
 
       const float sl2 = ax * ax + ay * ay;
       if (sl2 > 1e-10f) {
@@ -430,11 +455,8 @@ static void computeField(Sim& S, Field& F){
         dirY[i] = rawY[i];
       }
     }
-  }
+  });
 
-  int r = 0;
-  #pragma omp parallel for reduction(+:r) schedule(static) if(V >= 65536)
-  for (int i = 0; i < V; i++) if (!blk[i] && dist[i] < IINF) r++;
   F.readiness = S.openCount ? (float)r / (float)S.openCount : 0.0f;
 }
 
@@ -763,8 +785,11 @@ static void borderWalls(Sim& S){
   for (int y = 0; y < S.h; y++) { S.blocked[S.id(0,y)] = 1; S.blocked[S.id(S.w-1,y)] = 1; }
 }
 static void recountOpen(Sim& S){
-  S.openCount = 0;
-  for (int i = 0; i < S.V; i++) if (!S.blocked[i]) S.openCount++;
+  const uint8_t* b=S.blocked.data();
+  int count=0;
+  #pragma omp simd reduction(+:count)
+  for (int i=0;i<S.V;++i) count+=!b[i];
+  S.openCount=count;
   computeClearance(S);
   computeWallMask(S);
 }
@@ -918,15 +943,13 @@ static void resizeMap(Sim& S, int nw, int nh){
   S.blocked.assign(S.V, 0);
   S.clearance.assign(S.V, 1);
   S.wallMask.assign(S.V, 0);
+  S.maskReady=false;
   S.grid.assign(S.V, {0, 0, 0});
   S.activeCells.clear();
   S.agentCell.clear();
-  for (auto& F : S.fields) {
-    F.cost.assign(S.V, 1e9f); F.dist.assign(S.V, IINF);
-    F.dirX.assign(S.V, 0); F.dirY.assign(S.V, 0);
-    F.cellCorr.assign(S.V, -1);
-    F.corrs.clear();
-    F.activeCorrs.clear();
+  for (int i=0;i<MAX_FIELDS;++i) {
+    S.fields[i]=Field{};
+    if (i<S.nFields) S.fields[i].prepare(S.V);
   }
 }
 
@@ -1468,19 +1491,15 @@ static inline void sampleFieldBilinear(const Sim& S, const Field& F, float x, fl
       return;
     }
 
-    const float m00 = (!S.blocked[v00] && F.dist[v00] < IINF) ? 1.0f : 0.0f;
-    const float m10 = (!S.blocked[v10] && F.dist[v10] < IINF) ? 1.0f : 0.0f;
-    const float m01 = (!S.blocked[v01] && F.dist[v01] < IINF) ? 1.0f : 0.0f;
-    const float m11 = (!S.blocked[v11] && F.dist[v11] < IINF) ? 1.0f : 0.0f;
-
-    const float effW00 = w00 * m00, effW10 = w10 * m10;
-    const float effW01 = w01 * m01, effW11 = w11 * m11;
-    const float sumW = effW00 + effW10 + effW01 + effW11;
+    // Invalid corners have a zero direction and the sentinel cost.
+    // Only the renormalization denominator needs the validity mask.
+    const float sumW=(F.cost[v00]<1e9f ? w00 : 0.f)+(F.cost[v10]<1e9f ? w10 : 0.f)
+                    +(F.cost[v01]<1e9f ? w01 : 0.f)+(F.cost[v11]<1e9f ? w11 : 0.f);
 
     if (sumW > 1e-4f) {
       const float invW = 1.0f / sumW;
-      outDx = (F.dirX[v00] * effW00 + F.dirX[v10] * effW10 + F.dirX[v01] * effW01 + F.dirX[v11] * effW11) * invW;
-      outDy = (F.dirY[v00] * effW00 + F.dirY[v10] * effW10 + F.dirY[v01] * effW01 + F.dirY[v11] * effW11) * invW;
+      outDx = (F.dirX[v00] * w00 + F.dirX[v10] * w10 + F.dirX[v01] * w01 + F.dirX[v11] * w11) * invW;
+      outDy = (F.dirY[v00] * w00 + F.dirY[v10] * w10 + F.dirY[v01] * w01 + F.dirY[v11] * w11) * invW;
       return;
     }
   } else {
@@ -1548,19 +1567,20 @@ static void fieldStep(Sim& S, Field& F, Agent& a, float ft, float mul){
   const float dlen2 = dx * dx + dy * dy;
   if (dlen2 > 1e-4f) {
     const uint8_t curClear = S.clearance[S.id(cx, cy)];
-    const int aheadCell = S.id(S.clampC(a.x + dx * 1.20f), S.clampR(a.y + dy * 1.20f));
-    const float aheadDirX = F.dirX[aheadCell], aheadDirY = F.dirY[aheadCell];
-    const float curvDot = (dx * aheadDirX + dy * aheadDirY); // 预估曲率平直度
-    const bool isFlatFlow = (curClear >= 3) && (curvDot > 0.96f);
-
-    if (!isFlatFlow) {
-      float lookDist = 1.20f;
-      if (curClear < 3) {
-        for (int stepIdx = 1; stepIdx <= 3; stepIdx++) {
-          float testX = a.x + dx * (0.40f * stepIdx);
-          float testY = a.y + dy * (0.40f * stepIdx);
-          if (S.blocked[S.id(S.clampC(testX), S.clampR(testY))]) {
-            lookDist = 0.40f * (stepIdx - 1);
+    bool flat=false;
+    if (curClear>=3) {
+      const int ahead=S.id(S.clampC(a.x+dx*1.20f),S.clampR(a.y+dy*1.20f));
+      flat=dx*F.dirX[ahead]+dy*F.dirY[ahead]>0.96f;
+    }
+    if (!flat) {
+      float lookDist=1.20f;
+      // Clearance 2 guarantees both of the first two probes (distance
+      // 0.4 and 0.8) are in the unobstructed 3x3 region.
+      if (curClear<3) {
+        for (int k=(curClear==2 ? 3 : 1);k<=3;++k) {
+          const float px=a.x+dx*(0.40f*k),py=a.y+dy*(0.40f*k);
+          if (S.blocked[S.id(S.clampC(px),S.clampR(py))]) {
+            lookDist=0.40f*(k-1);
             break;
           }
         }
@@ -1644,14 +1664,14 @@ static void fieldStep(Sim& S, Field& F, Agent& a, float ft, float mul){
       a.detourSign = 0;
       a.detourTimer = 0;
 
-      // 快速早退：仅在自身速度受阻（排队/减速中）或前方严重拥挤时才触发昂贵的两翼多点采样
-      const float fwdProbe = 1.20f;
-      const float fx = a.x + dx * fwdProbe, fy = a.y + dy * fwdProbe;
-      const int fCell = S.id(S.clampC(fx), S.clampR(fy));
-      const float fOcc = S.getOcc(fCell);
-
-      // 仅在前方确实堵塞且受阻严重时触发分流，避免在同阵营队伍内部自相撕裂
-      if (fOcc >= 3.0f && !isBlocked(fx, fy) && a.v < a.speed * 0.60f) {
+      // Avoid a random forward-bin lookup unless the actor is slowing.
+      int fCell=0;
+      float fOcc=0.f;
+      if (a.v<a.speed*0.60f) {
+        fCell=S.id(S.clampC(a.x+dx*1.20f),S.clampR(a.y+dy*1.20f));
+        fOcc=S.getOcc(fCell);
+      }
+      if (fOcc>=3.0f && !S.blocked[fCell]) {
         /* 前方受阻且减速，计算左右两翼 30° 自然流线斜切候选方向 */
         const float lx = dx * 0.866025f - dy * 0.500000f, ly = dx * 0.500000f + dy * 0.866025f;
         const float rx = dx * 0.866025f + dy * 0.500000f, ry = -dx * 0.500000f + dy * 0.866025f;
@@ -1714,7 +1734,7 @@ static void fieldStep(Sim& S, Field& F, Agent& a, float ft, float mul){
   }
 
   const float probeDist = std::max(0.24f, std::min(0.40f, a.speed * ft * 3.5f));
-  if (curClear < 3 && isBlocked(a.x + dx * probeDist, a.y + dy * probeDist)) {
+  if (curClear < 2 && isBlocked(a.x + dx * probeDist, a.y + dy * probeDist)) {
     a.detourSign = 0; a.detourTimer = 0; /* 遇墙即刻熔断绕流，杜绝贴墙刮蹭 */
     /* 广域切向避障（严格限制在正前与横向两侧，剔除钝角倒退，严禁逆流倒退） */
     static const float ROT_CA[6] = { 0.93937f,  0.93937f,  0.70711f,  0.70711f,  0.17365f,  0.17365f};
@@ -1791,17 +1811,18 @@ static void fieldStep(Sim& S, Field& F, Agent& a, float ft, float mul){
   }
   float nx = a.x + sx, ny = a.y + sy;
 
-  // 【开阔区纳秒级极速直通】：若拓扑净空 >= 3 且无极端局部拥挤，几何上距离任何障碍 >= 2.0格，绝对不可能发生碰撞，直接提交！
-  if (curClear >= 3 && occVal < 2.0f) {
+  // A step of at most .40 plus a skin of .22 cannot reach beyond
+  // the immediate 3x3 neighbourhood, even in a crowded bin. Keep the
+  // legacy boundary case where the outside is treated as a wall.
+  const uint8_t wMask=S.wallMask[curCellId];
+  if (!wMask || (curClear>=3 && occVal<2.0f)) {
     a.x = std::max(0.6f, std::min(S.w - 0.6f, nx));
     a.y = std::max(0.6f, std::min(S.h - 0.6f, ny));
     return;
   }
 
   // 1. 严格针对目标位置的边界安全检查（若距离临近正交墙体不足 0.22 则提前正交分解）
-  const int tCell = S.id(cx, cy);
-  const uint8_t wMask = S.wallMask.empty() ? 0 : S.wallMask[tCell];
-  if (wMask) {
+  {
     const float fcx = (float)cx, fcy = (float)cy;
     if ((wMask & 1) && nx < fcx + skinMargin) { nx = a.x; sx = 0.f; }
     if ((wMask & 2) && nx > fcx + 1.0f - skinMargin) { nx = a.x; sx = 0.f; }
@@ -2333,7 +2354,79 @@ static void corridorClosedAdvance(Sim& S, Field& F, float ft){
   }
 }
 
-static void separate(Sim& S, float ft){
+// Per-worker scratch shared by consecutive actors in one bin. Up to 32
+// candidates are enough for most crowded cells. If the prefix doesn't
+// contain all 16 accepted neighbours, fall back to the complete scalar walk.
+struct alignas(32) SeparationBatch {
+#ifdef CFX_BATCHED_SEPARATION
+  float x[32]{}, y[32]{}, d2[32];
+  uint32_t group[32]{};
+  int index[32];
+  int cell=-1, count=0;
+  bool truncated=false;
+  uint32_t hard, soft, cohesive;
+
+  void gather(const Sim& s, int v, unsigned occupied, const int* offsets) {
+    cell=v;
+    count=0;
+    truncated=false;
+    while (occupied) {
+      const int k=__builtin_ctz(occupied);
+      occupied&=occupied-1;
+      const auto& bin=s.grid[v+offsets[k]];
+      const int end=bin.start+bin.count;
+      for (int j=bin.start;j<end;++j) {
+        const auto& o=s.hotAgents[j];
+        index[count]=j;
+        x[count]=o.x;
+        y[count]=o.y;
+        group[count]=o.group;
+        if (++count==32) {
+          truncated=occupied || j+1<end;
+          return;
+        }
+      }
+    }
+  }
+
+  bool classify(const HotAgent& a, int self, uint32_t skipGroup, float hardD2) {
+    // The center bin is always first. The tail of the final vector is
+    // initialized, but its unused lanes must never enter the contact cap.
+    if (!count) return false;
+    uint32_t valid=UINT32_MAX>>(32-count);
+    if (unsigned(self)<32u) valid&=~(1u<<self);
+    uint32_t nearby=0;
+    hard=soft=cohesive=0;
+    for (int i=0;i<count;i+=8) {
+      const auto dx=_mm256_set1_ps(a.x)-_mm256_load_ps(x+i);
+      const auto dy=_mm256_set1_ps(a.y)-_mm256_load_ps(y+i);
+      const auto distance=dx*dx+dy*dy;
+      _mm256_store_ps(d2+i,distance);
+      const auto groups=_mm256_load_si256(reinterpret_cast<const __m256i*>(group+i));
+      const auto skip=_mm256_cmpeq_epi32(groups,_mm256_set1_epi32(int(skipGroup)));
+      valid&=~(uint32_t(_mm256_movemask_ps(_mm256_castsi256_ps(skip)))<<i);
+      auto closer=[&](float limit) {
+        auto bits=_mm256_cmp_ps(distance,_mm256_set1_ps(limit),_CMP_LT_OQ);
+        return uint32_t(_mm256_movemask_ps(bits))<<i;
+      };
+      nearby|=closer(1.44f);
+      hard|=closer(hardD2);
+      soft|=closer(.64f);
+      cohesive|=closer(1.f);
+    }
+    nearby&=valid;
+    if (truncated && __builtin_popcount(nearby)<16) return false;
+    // Deposit low bits into occupied lanes in canonical visit order.
+    const uint32_t first16=_pdep_u32(0xffffu,nearby);
+    cohesive&=_pdep_u32(63u,nearby);
+    hard&=first16;
+    soft=((soft&first16)|cohesive)&~hard;
+    return true;
+  }
+#endif
+};
+
+template<class Finish> static void separate(Sim& S, float ft, const Finish& finish){
   const int n = (int)S.order.size();
   static const float HARD_D = 0.44f;
   static const float HARD_D2 = HARD_D * HARD_D;
@@ -2342,21 +2435,50 @@ static void separate(Sim& S, float ft){
   // order. Compute their mask once, before any collision corrections.
   const int W=S.w;
   const int offsets[9]={0,1,-1,W,-W,W+1,-W+1,W-1,-W-1};
-  static constexpr int dx[9]={0,1,-1,0,0,1,-1,1,-1};
-  static constexpr int dy[9]={0,0,0,1,-1,1,1,-1,-1};
-  for (int v:S.activeCells) {
+  static constexpr int dx[9]={0,1,-1,0,0,1,1,-1,-1};
+  static constexpr int dy[9]={0,0,0,1,-1,1,-1,1,-1};
+  const bool packed=S.V>=65536;
+  if (packed) {
+    auto& words=S.occupiedWords;
+    // One padded read word lets a horizontal 3-bit window straddle words.
+    words.resize((size_t(S.V)+31)/32+1,0);
+    for (int v:S.activeCells) words[v>>5]|=uint32_t(1)<<(v&31);
+  }
+  static constexpr auto permute=[] {
+    // Left-to-right triples: center row, lower row, upper row. Preserve
+    // the canonical agent visitation order even under the 16-neighbour cap.
+    std::array<unsigned short,512> order{};
+    constexpr int bit[]={1,2,0,4,7,5,8,3,6};
+    for (int mask=0;mask<512;++mask)
+      for (int j=0;j<9;++j)
+        order[mask]|=((mask>>bit[j])&1)<<j;
+    return order;
+  }();
+  auto markCell=[&](int v) {
     int mask=1;
     const int x=v%W;
     if (x && x+1<W && v>=W && v+W<S.V) {
-      for (int k=1;k<9;++k) mask|=int(S.grid[v+offsets[k]].count!=0)<<k;
+      if (packed) {
+        auto window=[&](int i) {
+          const int start=i-1;
+          uint64_t pair;
+          std::memcpy(&pair,&S.occupiedWords[start>>5],sizeof(pair));
+          return unsigned((pair>>(start&31))&7);
+        };
+        mask=permute[window(v)|(window(v+W)<<3)|(window(v-W)<<6)];
+      } else {
+        for (int k=1;k<9;++k) mask|=int(S.grid[v+offsets[k]].count!=0)<<k;
+      }
     } else {
       const int y=v/W;
       for (int k=1;k<9;++k)
         if (S.inb(x+dx[k],y+dy[k]) && S.grid[v+offsets[k]].count) mask|=1<<k;
     }
     S.grid[v].cur=mask;
-  }
-  auto separateAgent = [&](int oi) {
+  };
+  for (int v:S.activeCells) markCell(v);
+  if (packed) for (int v:S.activeCells) S.occupiedWords[v>>5]=0;
+  auto separateAgent = [&](int oi, [[maybe_unused]] SeparationBatch& batch) {
     const int id=S.order[oi];
     auto& a=S.agents[id];
     if (a.dead) return;
@@ -2365,10 +2487,12 @@ static void separate(Sim& S, float ft){
     unsigned occupied=unsigned(S.grid[cCenter].cur);
     if (occupied==1 && S.grid[cCenter].count==1) {
       const float fx=a.x-ax, fy=a.y-ay;
-      if (fx>=.20f && fx<=.80f && fy>=.20f && fy<=.80f) return;
+      if ((fx>=.20f && fx<=.80f && fy>=.20f && fy<=.80f) || (!a.ix && !a.iy)) return;
     }
     const uint32_t skipGroup=S.flagCorr && S.flagClosedQ && a.corr>=0 ?
                              S.hotAgents[oi].group : UINT32_MAX;
+    const uint32_t field=uint32_t(a.field);
+    float ix=a.ix,iy=a.iy,speed=a.v;
     int checked = 0;
     int numContacts = 0;
     float hx = 0.f, hy = 0.f;
@@ -2388,6 +2512,109 @@ static void separate(Sim& S, float ft){
       rightX = -hy_a; rightY = hx_a;
     }
 
+    auto hardContact=[&](const HotAgent& o, float ddx, float ddy, float d2) {
+      /* 1. 硬核接触：d2 < 0.1936f (d < 0.44f) */
+      numContacts++;
+      if (d2 < 0.0025f) {
+        /* 幽灵死锁与超微距 (d < 0.05) */
+        float dirX, dirY;
+        if (d2 > 1e-6f) {
+          const float invD = fast_inv_sqrt(d2);
+          dirX = ddx * invD; dirY = ddy * invD;
+        } else {
+          struct Axis {float x,y;};
+          static const auto axes=[] {
+            std::array<Axis,628> table{};
+            for (int i=0;i<628;++i) {
+              float rad=float(i)*.01f;
+              table[i]={std::cos(rad),std::sin(rad)};
+            }
+            return table;
+          }();
+          const auto& axis=axes[(uint64_t(a.spawnTick)*73 + uint64_t(o.agentIdx)*37 + uint64_t(S.tick)*11)%628];
+          dirX=axis.x; dirY=axis.y;
+        }
+        hx += dirX * 0.06f;
+        hy += dirY * 0.06f;
+      } else {
+        /* 代数化简：(HARD_D - d) * 0.5f * (ddx / d) = ddx * (HARD_D * invD - 1.0f) * 0.5f
+           【Tait 饱和有界流体状态方程】：对重叠深度引入双曲渐近饱和约束，彻底消除千人高密堆积挤压下的弹力爆炸发散 */
+        const float invD = fast_inv_sqrt(d2);
+        float penetration = HARD_D * invD - 1.0f;
+        if (penetration > 0.60f) {
+          const float x=(penetration-.60f)*2.f;
+          // For x>=10 the correctly rounded binary32 value is 1.
+          penetration=.60f+.15f*(x>=10.f ? 1.f : std::tanh(x));
+        }
+        const float scale = penetration * 0.50f;
+        hx += ddx * scale;
+        hy += ddy * scale;
+      }
+    };
+    auto softContact=[&](const HotAgent& o, float ddx, float ddy, float d2, bool cohere) {
+      /* 2. 跨走廊、跨阵营或自由区：纯乘加点积，零开方零除法 */
+      const float dot = hx_a * o.dirX + hy_a * o.dirY;
+
+      if (dot > 0.55f && field == o.group % MAX_FIELDS) {
+        /* A. 同向同阵营意图群组：致密紧凑锁合，消除虚空膨胀气垫 */
+        if (d2 < 0.2304f) { // d < 0.48f (仅略大于刚体直径 0.44f，将团块紧密内聚在一起)
+          const float invD = fast_inv_sqrt(d2);
+          const float d = d2 * invD;
+          const float f = (0.48f - d) * 0.10f;
+          ix += (ddx * invD) * f; iy += (ddy * invD) * f;
+        } else if (cohere) {
+          const float toNeighLat = (-ddx) * rightX + (-ddy) * rightY;
+          const float cohF = toNeighLat * 0.035f * ft;
+          ix += rightX * cohF;
+          iy += rightY * cohF;
+        }
+      } else if (dot < -0.20f || field != o.group % MAX_FIELDS) {
+        /* B. 对向冲突群组或跨阵营交汇：感知距离适度收敛至 0.80f (避免超前大距离炸散) */
+        if (d2 < 0.64f) { // d < 0.80f
+          const float invD = fast_inv_sqrt(d2);
+          const float d = d2 * invD;
+          const float force = (0.80f - d) * 0.12f;
+          const int testRight = S.id(S.clampC(a.x + rightX * 0.5f), S.clampR(a.y + rightY * 0.5f));
+          if (!S.blocked[testRight]) {
+            ix += rightX * force;
+            iy += rightY * force;
+          } else {
+            speed *= 0.88f;
+          }
+        }
+      } else {
+        /* C. 交叉垂直群组：纯运动学减速让行，零开方 */
+        if (d2 < 0.64f) {
+          const bool myTurn = ((id + (S.tick >> 2)) & 1) == 0;
+          if (!myTurn) {
+            speed *= 0.65f;
+          }
+        }
+      }
+    };
+
+#ifdef CFX_BATCHED_SEPARATION
+    const auto& center=S.grid[cCenter];
+    if (center.count>=2) {
+      if (batch.cell!=cCenter) batch.gather(S,cCenter,occupied,offsets);
+      if (batch.classify(S.hotAgents[oi],oi-center.start,skipGroup,HARD_D2)) {
+        // Hard contacts only accumulate positional correction. Soft contacts
+        // update impulse and speed. Preserve summation order within each.
+        for (auto bits=batch.hard;bits;bits&=bits-1) {
+          const int j=__builtin_ctz(bits);
+          const auto& o=S.hotAgents[batch.index[j]];
+          hardContact(o,a.x-o.x,a.y-o.y,batch.d2[j]);
+        }
+        for (auto bits=batch.soft;bits;bits&=bits-1) {
+          const int j=__builtin_ctz(bits);
+          const auto& o=S.hotAgents[batch.index[j]];
+          softContact(o,a.x-o.x,a.y-o.y,batch.d2[j],(batch.cohesive>>j)&1u);
+        }
+        occupied=0;
+      }
+    }
+#endif
+
     static const int MAX_CHECK = 16;
     while (occupied && checked<MAX_CHECK) {
       const int k=__builtin_ctz(occupied);
@@ -2405,90 +2632,16 @@ static void separate(Sim& S, float ft){
         const float ddx = a.x - o.x;
         const float ddy = a.y - o.y;
         const float d2 = ddx * ddx + ddy * ddy;
-        if (d2 >= 1.44f) continue;
-        checked++;
-        // Once six nearby actors have been counted, even cohesion
-        // cannot affect an actor at distance >= 0.8. Preserve the count.
-        if (d2 >= (checked<=6 ? 1.f : .64f)) continue;
+        // Keep counting the entire 1.2-radius neighbourhood for the cap,
+        // but only branch once on whether any force can act on this pair.
+        const bool cohere=checked<6;
+        checked+=int(d2<1.44f);
+        if (d2 >= (cohere ? 1.f : .64f)) continue;
 
         if (d2 < HARD_D2) {
-          /* 1. 硬核接触：d2 < 0.1936f (d < 0.44f) */
-          numContacts++;
-          if (d2 < 0.0025f) {
-            /* 幽灵死锁与超微距 (d < 0.05) */
-            float dirX, dirY;
-            if (d2 > 1e-6f) {
-              const float invD = fast_inv_sqrt(d2);
-              dirX = ddx * invD; dirY = ddy * invD;
-            } else {
-              struct Axis {float x,y;};
-              static const auto axes=[] {
-                std::array<Axis,628> table{};
-                for (int i=0;i<628;++i) {
-                  float rad=float(i)*.01f;
-                  table[i]={std::cos(rad),std::sin(rad)};
-                }
-                return table;
-              }();
-              const auto& axis=axes[(uint64_t(a.spawnTick)*73 + uint64_t(o.agentIdx)*37 + uint64_t(S.tick)*11)%628];
-              dirX=axis.x; dirY=axis.y;
-            }
-            hx += dirX * 0.06f;
-            hy += dirY * 0.06f;
-          } else {
-            /* 代数化简：(HARD_D - d) * 0.5f * (ddx / d) = ddx * (HARD_D * invD - 1.0f) * 0.5f
-               【Tait 饱和有界流体状态方程】：对重叠深度引入双曲渐近饱和约束，彻底消除千人高密堆积挤压下的弹力爆炸发散 */
-            const float invD = fast_inv_sqrt(d2);
-            float penetration = HARD_D * invD - 1.0f;
-            if (penetration > 0.60f) {
-              const float x=(penetration-.60f)*2.f;
-              // For x>=10 the correctly rounded binary32 value is 1.
-              penetration=.60f+.15f*(x>=10.f ? 1.f : std::tanh(x));
-            }
-            const float scale = penetration * 0.50f;
-            hx += ddx * scale;
-            hy += ddy * scale;
-          }
+          hardContact(o,ddx,ddy,d2);
         } else {
-          /* 2. 跨走廊、跨阵营或自由区：纯乘加点积，零开方零除法 */
-          const float dot = hx_a * o.dirX + hy_a * o.dirY;
-
-          if (dot > 0.55f && uint32_t(a.field) == o.group % MAX_FIELDS) {
-            /* A. 同向同阵营意图群组：致密紧凑锁合，消除虚空膨胀气垫 */
-            if (d2 < 0.2304f) { // d < 0.48f (仅略大于刚体直径 0.44f，将团块紧密内聚在一起)
-              const float invD = fast_inv_sqrt(d2);
-              const float d = d2 * invD;
-              const float f = (0.48f - d) * 0.10f;
-              a.ix += (ddx * invD) * f; a.iy += (ddy * invD) * f;
-            } else if (d2 < 1.0f && checked <= 6) {
-              const float toNeighLat = (-ddx) * rightX + (-ddy) * rightY;
-              const float cohF = toNeighLat * 0.035f * ft;
-              a.ix += rightX * cohF;
-              a.iy += rightY * cohF;
-            }
-          } else if (dot < -0.20f || uint32_t(a.field) != o.group % MAX_FIELDS) {
-            /* B. 对向冲突群组或跨阵营交汇：感知距离适度收敛至 0.80f (避免超前大距离炸散) */
-            if (d2 < 0.64f) { // d < 0.80f
-              const float invD = fast_inv_sqrt(d2);
-              const float d = d2 * invD;
-              const float force = (0.80f - d) * 0.12f;
-              const int testRight = S.id(S.clampC(a.x + rightX * 0.5f), S.clampR(a.y + rightY * 0.5f));
-              if (!S.blocked[testRight]) {
-                a.ix += rightX * force;
-                a.iy += rightY * force;
-              } else {
-                a.v *= 0.88f;
-              }
-            }
-          } else {
-            /* C. 交叉垂直群组：纯运动学减速让行，零开方 */
-            if (d2 < 0.64f) {
-              const bool myTurn = ((id + (S.tick >> 2)) & 1) == 0;
-              if (!myTurn) {
-                a.v *= 0.65f;
-              }
-            }
-          }
+          softContact(o,ddx,ddy,d2,cohere);
         }
       }
     }
@@ -2526,33 +2679,35 @@ static void separate(Sim& S, float ft){
           const float newLat = lat + signR * (-fwd) * 0.20f;
           hx = newLat * rightX;
           hy = newLat * rightY;
-          a.v = std::max(0.f, a.v + fwd * 0.5f); // 纵向受阻转为运动学自然制动
+          speed = std::max(0.f, speed + fwd * 0.5f); // 纵向受阻转为运动学自然制动
         }
       }
     }
 
     /* 分离冲量饱和模长截断：限制避障总推力不得超过单步步长的 60% */
-    const float iLen2 = a.ix*a.ix + a.iy*a.iy;
+    const float iLen2 = ix*ix + iy*iy;
     const float MAX_IMP = a.speed * ft * 0.60f;
     if (iLen2 > MAX_IMP * MAX_IMP) {
       const float invI = MAX_IMP * fast_inv_sqrt(iLen2);
-      a.ix *= invI; a.iy *= invI;
+      ix *= invI; iy *= invI;
     }
 
     /* 【裁决 1 & 4】：分离冲量防后退正交投影，消除隔帧倒拽 */
-    const float iLen2Post = a.ix*a.ix + a.iy*a.iy;
+    const float iLen2Post = ix*ix + iy*iy;
     if (iLen2Post > 1e-6f) {
       if (flen2 > 1e-4f) {
-        const float fwdI = a.ix * fdx0 + a.iy * fdy0;
-        const float latI = a.ix * rightX + a.iy * rightY;
+        const float fwdI = ix * fdx0 + iy * fdy0;
+        const float latI = ix * rightX + iy * rightY;
         if (fwdI < 0.f) {
           const float signR = (latI != 0.f) ? (latI > 0.f ? 1.0f : -1.0f) : ((((uint32_t)id * 2654435761u) & 1) ? 1.0f : -1.0f);
           const float newLatI = latI + signR * (-fwdI) * 0.20f;
-          a.ix = newLatI * rightX;
-          a.iy = newLatI * rightY;
+          ix = newLatI * rightX;
+          iy = newLatI * rightY;
         }
       }
     }
+
+    a.ix=ix; a.iy=iy; a.v=speed;
 
     /* 释放硬核解穿透投影并进行连续贴墙滑动检测 */
     if (std::fabs(hx) > 1e-4f || std::fabs(hy) > 1e-4f) {
@@ -2597,10 +2752,15 @@ static void separate(Sim& S, float ft){
   };
   // The cost of waking a sleeping team can exceed the entire small-world tick.
   if (actorTeam(n) == 1) {
-    for (int oi = 0; oi < n; oi++) separateAgent(oi);
+    SeparationBatch batch;
+    for (int oi = 0; oi < n; oi++) { separateAgent(oi,batch); finish(oi); }
   } else {
-    #pragma omp parallel for schedule(guided, 256)
-    for (int oi = 0; oi < n; oi++) separateAgent(oi);
+    #pragma omp parallel
+    {
+      SeparationBatch batch;
+      #pragma omp for schedule(guided, 256)
+      for (int oi = 0; oi < n; oi++) { separateAgent(oi,batch); finish(oi); }
+    }
   }
 }
 
@@ -2771,12 +2931,14 @@ static void step(Sim& S, float dtMs){
     const int crowd = S.grid[cell].count;
 
     /* 到达判定：门区自适应排队吸收，消除通量颈缩与终点大饼堆叠 */
-    const float gdx = a.x - (F.gx + 0.5f), gdy = a.y - (F.gy + 0.5f);
-    const float gd2 = gdx*gdx + gdy*gdy;
-    const int gcell = (F.gx >= 0 && F.gy >= 0) ? (F.gy * S.w + F.gx) : 0;
-    const int goalCrowd = (F.gx >= 0 && F.gy >= 0) ? S.grid[gcell].count : 0;
-    const float rad = 1.20f + std::min(2.50f, (float)goalCrowd * 0.08f);
-    if ((gd2 < rad * rad && F.cost[cell] <= 3.8f) || (F.cost[cell] <= 1.0f)) {
+    bool atGoal=F.cost[cell]<=1.0f;
+    if (!atGoal && F.cost[cell]<=3.8f) {
+      const float gdx=a.x-(F.gx+0.5f),gdy=a.y-(F.gy+0.5f);
+      const int goalCrowd=F.gx>=0 && F.gy>=0 ? S.grid[S.id(F.gx,F.gy)].count : 0;
+      const float rad=1.20f+std::min(2.50f,float(goalCrowd)*0.08f);
+      atGoal=gdx*gdx+gdy*gdy<rad*rad;
+    }
+    if (atGoal) {
       a.dead = true;
       localArrived++;
       localTravel += a.travel;
@@ -2888,8 +3050,6 @@ static void step(Sim& S, float dtMs){
     h.agentIdx=idx;
   };
   forEachAgent(nAlive, packAgent);
-
-  separate(S, ft);                                                  /* 每帧严格硬核防重叠、意图分组与连续避障 */
 
   /* 【裁决 1 & 4 终审升华】：连续流线保真切向投影与真实物理受困结算算子
      1. 彻底废除 a.x=prx / a.y=pry 回滚与 a.v*=0.5f 速度断崖。
@@ -3026,7 +3186,10 @@ static void step(Sim& S, float dtMs){
       }
     }
   };
-  forEachAgent(nAlive, settleAgent);
+  // Separation reads the immutable snapshot in hotAgents. Once an
+  // actor's correction is known, its finalization touches that actor
+  // only. Fuse the two passes without changing the snapshot.
+  separate(S,ft,settleAgent);
 }
 
 static int spawnOne(Sim& S, float x, float y, int field){
@@ -3111,7 +3274,7 @@ static void scenarioBuild(Sim& S, const char* name){
     genUltra600xMap(S);
     computeField(S, F);
     const int g = findOpen(S, F, F.gx, F.gy, 24);
-    if (g >= 0) { F.gx = g % S.w; F.gy = g / S.w; computeField(S, F); }
+    if (g >= 0 && g != S.id(F.gx,F.gy)) { F.gx = g % S.w; F.gy = g / S.w; computeField(S, F); }
     if (S.flagCorr) rebuildCorridors(S);
     spawnUniform(S, 50000);
     return;
@@ -3123,7 +3286,7 @@ static void scenarioBuild(Sim& S, const char* name){
     genMegaMultiObstacles(S);
     computeField(S, F);
     const int g = findOpen(S, F, F.gx, F.gy, 12);
-    if (g >= 0) { F.gx = g % S.w; F.gy = g / S.w; computeField(S, F); }
+    if (g >= 0 && g != S.id(F.gx,F.gy)) { F.gx = g % S.w; F.gy = g / S.w; computeField(S, F); }
     if (S.flagCorr) rebuildCorridors(S);
     spawnUniform(S, 50000);
     return;
@@ -3204,14 +3367,14 @@ static void scenarioBuild(Sim& S, const char* name){
       F.gx = S.w - 8; F.gy = S.h / 2;
       computeField(S, F);
       const int g = findOpen(S, F, S.w - 8, S.h / 2, 10);
-      if (g < 0) continue;
+      if (g < 0 || g == S.id(F.gx,F.gy)) continue;
       F.gx = g % S.w; F.gy = g / S.w;
       computeField(S, F);
     } while (F.readiness < 0.55f && ++tries < 25);
   }
   if (nm == "extreme2k" || nm == "open2k" || nm == "maze2k") {
     const int g = findOpen(S, F, F.gx, F.gy, 6);
-    if (g >= 0) { F.gx = g % S.w; F.gy = g / S.w; computeField(S, F); }
+    if (g >= 0 && g != S.id(F.gx,F.gy)) { F.gx = g % S.w; F.gy = g / S.w; computeField(S, F); }
   }
   if (S.flagCorr) rebuildCorridors(S);
   spawnUniform(S, 2000);
@@ -3231,13 +3394,7 @@ void* cfx_create(int w, int h){
   S->grid.assign(S->V, {0, 0, 0});
   S->activeCells.clear();
   S->agentCell.clear();
-  for (auto& F : S->fields) {
-    F.cost.assign(S->V, 1e9f); F.dist.assign(S->V, cfx::IINF);
-    F.dirX.assign(S->V, 0); F.dirY.assign(S->V, 0);
-    F.cellCorr.assign(S->V, -1);
-    F.corrs.clear();
-    F.activeCorrs.clear();
-  }
+  S->fields[0].prepare(S->V);
   S->nFields = 1;
   S->rng.seed(777);
   return S;
@@ -3262,6 +3419,15 @@ int  cfx_spawn_mass(void* p, int n){ cfx::spawnUniform(*(cfx::Sim*)p, n);
 void cfx_set_goal(void* p, int field, int x, int y){
   auto* S=(cfx::Sim*)p;
   if (field<0||field>=cfx::MAX_FIELDS) return;
+  if (!S->inb(x,y)) return;
+  // Exposing a nonconsecutive slot also exposes preceding slots to the
+  // heat map, agent, and corridor APIs.
+  for (int j=S->nFields;j<=field;++j) {
+    // Equal-sized scenario changes may leave a formerly used slot.
+    // A skipped slot must always present an empty, unreachable field.
+    if (j<field) S->fields[j]=cfx::Field{};
+    S->fields[j].prepare(S->V);
+  }
   if (field>=S->nFields) S->nFields = field+1;
   auto& F = S->fields[field];
   F.gx=x; F.gy=y;
@@ -3279,6 +3445,7 @@ void cfx_set_blocked(void* p, int x, int y, int b){
   if (S->blocked[v] != newVal) {
     S->blocked[v] = newVal;
     S->mapDirty = true;
+    S->maskReady = false;
     S->corrDirty = true;
   }
 }
@@ -3302,6 +3469,7 @@ void cfx_set_blocked_brush(void* p, int cx, int cy, int rad, int b){
   }
   if (changed) {
     S->mapDirty = true;
+    S->maskReady = false;
     S->corrDirty = true;
   }
 }

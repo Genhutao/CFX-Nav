@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -81,6 +82,97 @@ static void injection(uint32_t side) {
     cfx_nav_destroy(slow);
 }
 
+// Use a unique farthest point to build two identical states via different
+// paths. Point injection starts sparse. Uniform injection forces a dense sweep.
+static void sparseSources() {
+    constexpr uint32_t w=63,h=37,n=w*h,goal=n-1;
+    std::vector<uint8_t> cells(n);
+    std::vector<uint32_t> ids(n);
+    std::vector<float> left(n),right(n);
+    for (uint32_t i=0;i<n;++i) ids[i]=i;
+    cfx_nav_point a[4096],b[4096];
+    auto* sparse=cfx_nav_create(w,h,CFX_NAV_FOUR_WAY,1);
+    auto* dense=cfx_nav_create(w,h,CFX_NAV_FOUR_WAY,1);
+    for (auto* g:{sparse,dense})
+        CHECK(g && !cfx_nav_build(g,cells.data(),0,&goal,1));
+    auto same=[&] {
+        CHECK(!cfx_nav_density(sparse,ids.data(),n,left.data()));
+        CHECK(!cfx_nav_density(dense,ids.data(),n,right.data()));
+        CHECK(left==right);
+        const int count=cfx_nav_sample(sparse,a,4096);
+        CHECK(count>=0 && count==cfx_nav_sample(dense,b,4096));
+        CHECK(!std::memcmp(a,b,size_t(count)*sizeof(a[0])));
+        cfx_nav_metrics x,y;
+        CHECK(!cfx_nav_stats(sparse,&x) && !cfx_nav_stats(dense,&y));
+        CHECK(x.ticks==y.ticks && x.spawned==y.spawned &&
+              x.remaining==y.remaining && x.arrived==y.arrived);
+    };
+    for (double speed:{1.,.25}) {
+        for (auto* g:{sparse,dense}) {
+            CHECK(!cfx_nav_clear(g));
+            CHECK(!cfx_nav_congestion(g,speed==1. ? 0. : .084,.2));
+        }
+        CHECK(!cfx_nav_spawn(sparse,0,4096));
+        CHECK(!cfx_nav_spawn_uniform(dense,4096,(w+h-2)*10));
+        same();
+        for (int t=0;t<113;++t) {
+            for (auto* g:{sparse,dense}) {
+                if (t==4) {
+                    CHECK(!cfx_nav_spawn(g,goal,2.));
+                    CHECK(!cfx_nav_spawn(g,n-2,1.));
+                    CHECK(!cfx_nav_spawn(g,n-2,1.));
+                }
+                CHECK(!cfx_nav_step(g,speed,1));
+            }
+            same();
+        }
+        if (speed==1.) {
+            cfx_nav_metrics state;
+            CHECK(!cfx_nav_stats(sparse,&state) && !state.remaining && state.arrived==4100.);
+        }
+        // Reach and cross the dense fallback, then clear it on the next pass.
+        for (auto* g:{sparse,dense}) {
+            for (uint32_t i=0;i<n;i+=3) CHECK(!cfx_nav_spawn(g,i,.25));
+            CHECK(!cfx_nav_step(g,speed,31));
+        }
+        same();
+    }
+    cfx_nav_destroy(sparse);
+    cfx_nav_destroy(dense);
+}
+
+// An odd cutoff and its next even value must address the same suffix bin.
+// Include the first and last ranks and a partially populated edge tile.
+static void cutoffBands() {
+    constexpr uint32_t w=71,h=41,n=w*h,goal=0;
+    std::vector<uint8_t> cells(n);
+    std::vector<uint32_t> ids(n);
+    std::vector<float> rho(n);
+    auto* nav=cfx_nav_create(w,h,0,32);
+    CHECK(nav && !cfx_nav_build(nav,cells.data(),0,&goal,1));
+    const auto* costs=cfx_nav_cost_map(nav);
+    for (uint32_t i=0;i<n;++i) ids[i]=i;
+    for (uint32_t c=0;c<=costs[n-1]+2;++c) {
+        uint32_t count=0;
+        for (uint32_t i=1;i<n;++i) count+=costs[i]>=c;
+        CHECK(!cfx_nav_clear(nav));
+        const int rc=cfx_nav_spawn_uniform(nav,count ? double(count) : 1.,c);
+        CHECK(rc==(count ? CFX_NAV_OK : CFX_NAV_NO_ROUTE));
+        CHECK(!cfx_nav_density(nav,ids.data(),n,rho.data()));
+        CHECK(!rho[0]);
+        for (uint32_t y=0;y<h;y+=32) for (uint32_t x=0;x<w;x+=32) {
+            uint32_t area=0,eligible=0;
+            for (uint32_t j=y;j<std::min(y+32,h);++j)
+                for (uint32_t i=x;i<std::min(x+32,w);++i) if (j||i) {
+                    ++area;
+                    eligible+=costs[j*w+i]>=c;
+                }
+            CHECK(rho[(y*w+x) ? y*w+x : 1]==float(double(eligible)/area));
+        }
+    }
+    cfx_nav_destroy(nav);
+}
+
 // Both cells are separate volumes. With no drag, half-speed leaves half
 // of cell 0 in place. Cell 1's previous contents are absorbed each tick.
 static void massPrecision() {
@@ -141,6 +233,8 @@ static void massPrecision() {
 
 int main() {
     massPrecision();
+    sparseSources();
+    cutoffBands();
     for (uint32_t side:{1u,3u,8u,32u,64u}) injection(side);
     uint32_t goal=6;
     std::vector<uint8_t> line(7);
@@ -230,5 +324,5 @@ int main() {
     CHECK(cfx_nav_sample(nav,many.data(),130000)==130000);
     for (auto point:many) CHECK(point.x>=65534 && point.x<65535 && point.y>=0 && point.y<1);
     cfx_nav_destroy(nav);
-    std::puts("PASS mass precision, conservation, blocked gates, trapped edits, retarget, weighted diagonal, sample bounds");
+    std::puts("PASS mass precision, sparse/dense equivalence, cutoff bands, conservation, blocked gates, trapped edits, retarget, weighted diagonal, sample bounds");
 }
